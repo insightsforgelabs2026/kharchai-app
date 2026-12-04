@@ -87,6 +87,16 @@ interface AppStrings {
     val profileNameHint: String get() = "Your name"
     val settingsTitle: String get() = "Settings"
     val unusualAlert: String get() = "Unusual spend"
+    val appearance: String get() = "Appearance"
+    val themeSystem: String get() = "Follow system"
+    val themeLight: String get() = "Light"
+    val themeDark: String get() = "Dark"
+    val syncHistoryTitle: String get() = "Sync SMS history"
+    val syncHistoryDesc: String get() = "Import past bank/UPI transactions from your SMS inbox"
+    val syncHistoryDone: String get() = "Imported %d expenses from SMS history"
+    val syncHistoryNone: String get() = "No new transactions found in SMS history"
+    val suggestionsTitle: String get() = "Suggestions"
+    val suggestionsAction: String get() = "What you can do"
 
 }
 

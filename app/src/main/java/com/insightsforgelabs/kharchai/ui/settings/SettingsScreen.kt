@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
+import com.insightsforgelabs.kharchai.domain.ThemeManager
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,13 +39,17 @@ fun SettingsScreen(
     strings: AppStrings,
     currentLanguageCode: String,
     versionName: String,
+    currentThemeMode: ThemeManager.ThemeMode,
+    onThemeChange: (ThemeManager.ThemeMode) -> Unit,
     onBack: () -> Unit,
     onLanguageChange: (code: String) -> Unit,
     onExportCsv: () -> Unit,
     onCheckUpdates: () -> Unit,
+    onSyncSmsHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -72,6 +77,32 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(languageDisplayName(currentLanguageCode, strings))
+                    }
+                }
+            }
+            item {
+                SettingsCard(title = strings.appearance) {
+                    OutlinedButton(
+                        onClick = { showThemeDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(themeDisplayName(currentThemeMode, strings))
+                    }
+                }
+            }
+            item {
+                SettingsCard(title = strings.syncHistoryTitle) {
+                    Text(
+                        text = strings.syncHistoryDesc,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    OutlinedButton(
+                        onClick = onSyncSmsHistory,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.syncHistoryTitle)
                     }
                 }
             }
@@ -126,6 +157,18 @@ fun SettingsScreen(
             onDismiss = { showLanguageDialog = false }
         )
     }
+
+    if (showThemeDialog) {
+        ThemePickerDialog(
+            strings = strings,
+            currentMode = currentThemeMode,
+            onSelect = { mode ->
+                onThemeChange(mode)
+                showThemeDialog = false
+            },
+            onDismiss = { showThemeDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -162,8 +205,46 @@ private fun LanguagePickerDialog(
                         onClick = { onSelect(code) }
                     ) {
                         Text(
-                            text = if (code == currentCode) "✓ $label" else label,
+                            text = if (code == currentCode) "\u2713 $label" else label,
                             color = if (code == currentCode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancel)
+            }
+        }
+    )
+}
+
+@Composable
+private fun ThemePickerDialog(
+    strings: AppStrings,
+    currentMode: ThemeManager.ThemeMode,
+    onSelect: (ThemeManager.ThemeMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val modes = listOf(
+        ThemeManager.ThemeMode.SYSTEM to strings.themeSystem,
+        ThemeManager.ThemeMode.LIGHT to strings.themeLight,
+        ThemeManager.ThemeMode.DARK to strings.themeDark
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.appearance) },
+        text = {
+            Column {
+                modes.forEach { (mode, label) ->
+                    TextButton(
+                        onClick = { onSelect(mode) }
+                    ) {
+                        Text(
+                            text = if (mode == currentMode) "\u2713 $label" else label,
+                            color = if (mode == currentMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -182,4 +263,10 @@ private fun languageDisplayName(code: String, strings: AppStrings): String = whe
     "ta" -> strings.tamil
     "te" -> strings.telugu
     else -> strings.english
+}
+
+private fun themeDisplayName(mode: ThemeManager.ThemeMode, strings: AppStrings): String = when (mode) {
+    ThemeManager.ThemeMode.SYSTEM -> strings.themeSystem
+    ThemeManager.ThemeMode.LIGHT -> strings.themeLight
+    ThemeManager.ThemeMode.DARK -> strings.themeDark
 }

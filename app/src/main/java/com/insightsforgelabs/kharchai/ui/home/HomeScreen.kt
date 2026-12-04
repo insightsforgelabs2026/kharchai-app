@@ -21,6 +21,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -43,6 +44,7 @@ fun HomeScreen(
     onNavigateToDrafts: () -> Unit,
     onNavigateToInsights: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onSyncSmsHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -124,6 +126,10 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        OutlinedButton(onClick = onSyncSmsHistory) {
+                            Text(strings.syncHistoryTitle)
+                        }
                     }
                 }
             }

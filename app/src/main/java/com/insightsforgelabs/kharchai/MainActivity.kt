@@ -1,11 +1,16 @@
 package com.insightsforgelabs.kharchai
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -30,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
@@ -44,8 +50,10 @@ import com.insightsforgelabs.kharchai.data.model.ProfileEntity
 import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
 import com.insightsforgelabs.kharchai.data.repo.Summary
 import com.insightsforgelabs.kharchai.domain.ActivationManager
+import com.insightsforgelabs.kharchai.domain.ThemeManager
 import com.insightsforgelabs.kharchai.domain.UpdateChecker
 import com.insightsforgelabs.kharchai.ingest.IngestBus
+import com.insightsforgelabs.kharchai.ingest.sms.SmsHistorySync
 import com.insightsforgelabs.kharchai.ui.add.AddExpenseScreen
 import com.insightsforgelabs.kharchai.ui.ai.AiScreen
 import com.insightsforgelabs.kharchai.ui.drafts.DraftsScreen
@@ -74,7 +82,9 @@ class MainActivity : ComponentActivity() {
         ExpenseRepository(db.expenseDao(), db.profileDao(), db.categoryRuleDao(), applicationContext, appScope)
     }
     private val activationManager by lazy { ActivationManager(applicationContext) }
+    private val themeManager by lazy { ThemeManager(applicationContext) }
     private val updateChecker = UpdateChecker()
+    private val smsHistorySync by lazy { SmsHistorySync(applicationContext, db.expenseDao()) }
 
     private val _languageCode = MutableStateFlow("en")
     private val languageCode: StateFlow<String> = _languageCode
@@ -120,8 +130,37 @@ class MainActivity : ComponentActivity() {
             val lang by languageCode.collectAsState()
             val strings = remember(lang) { appStringsForLanguageCode(lang) }
             val errorText by startupError.collectAsState()
+            val themeMode by themeManager.themeMode.collectAsState(initial = ThemeManager.ThemeMode.SYSTEM)
+            val darkTheme = when (themeMode) {
+                ThemeManager.ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeManager.ThemeMode.LIGHT -> false
+                ThemeManager.ThemeMode.DARK -> true
+            }
 
-            KharchAITheme {
+            val permissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { isGranted ->
+                if (isGranted) {
+                    lifecycleScope.launch {
+                        runSmsSync(strings)
+                    }
+                } else {
+                    Toast.makeText(this@MainActivity, "SMS permission required", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            val doSyncSmsHistory: () -> Unit = {
+                when (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_SMS)) {
+                    android.content.pm.PackageManager.PERMISSION_GRANTED -> {
+                        lifecycleScope.launch { runSmsSync(strings) }
+                    }
+                    else -> {
+                        permissionLauncher.launch(Manifest.permission.READ_SMS)
+                    }
+                }
+            }
+
+            KharchAITheme(darkTheme = darkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -140,15 +179,30 @@ class MainActivity : ComponentActivity() {
                             draftsFlow = drafts,
                             onLanguageChange = { _languageCode.value = it },
                             currentLanguageCode = lang,
+                            currentThemeMode = themeMode,
+                            onThemeChange = { mode ->
+                                lifecycleScope.launch { themeManager.setThemeMode(mode) }
+                            },
                             onShareCsv = { shareCsv() },
                             onOpenUrl = { openUrl(it) },
-                            showToast = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+                            showToast = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
+                            onSyncSmsHistory = doSyncSmsHistory
                         )
                     }
                     }
                 }
             }
         }
+    }
+
+    private suspend fun runSmsSync(strings: AppStrings) {
+        val count = smsHistorySync.syncLastMonths(months = 6)
+        val msg = if (count > 0) {
+            String.format(strings.syncHistoryDone, count)
+        } else {
+            strings.syncHistoryNone
+        }
+        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
     }
 
     private fun shareCsv() {
@@ -187,9 +241,12 @@ fun KharchAINavHost(
     draftsFlow: StateFlow<List<ExpenseEntity>>,
     onLanguageChange: (String) -> Unit,
     currentLanguageCode: String,
+    currentThemeMode: ThemeManager.ThemeMode,
+    onThemeChange: (ThemeManager.ThemeMode) -> Unit,
     onShareCsv: () -> Unit,
     onOpenUrl: (String) -> Unit,
-    showToast: (String) -> Unit
+    showToast: (String) -> Unit,
+    onSyncSmsHistory: () -> Unit
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
@@ -245,7 +302,8 @@ fun KharchAINavHost(
                 onAddExpense = { navController.navigate(Screen.AddExpense.route) },
                 onNavigateToDrafts = { navController.navigate(Screen.Drafts.route) },
                 onNavigateToInsights = { navController.navigate(Screen.Insights.route) },
-                onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
+                onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
+                onSyncSmsHistory = onSyncSmsHistory
             )
         }
         composable(Screen.AddExpense.route) {
@@ -304,6 +362,8 @@ fun KharchAINavHost(
                 strings = strings,
                 currentLanguageCode = currentLanguageCode,
                 versionName = BuildConfig.VERSION_NAME,
+                currentThemeMode = currentThemeMode,
+                onThemeChange = onThemeChange,
                 onBack = { navController.popBackStack() },
                 onLanguageChange = onLanguageChange,
                 onExportCsv = { onShareCsv() },
@@ -316,7 +376,8 @@ fun KharchAINavHost(
                             showToast("You're on the latest version")
                         }
                     }
-                }
+                },
+                onSyncSmsHistory = onSyncSmsHistory
             )
         }
     }

@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
 import com.insightsforgelabs.kharchai.data.repo.RecurringItem
+import com.insightsforgelabs.kharchai.data.repo.Suggestion
 import com.insightsforgelabs.kharchai.data.repo.Summary
 import java.text.NumberFormat
 import java.util.Locale
@@ -62,6 +63,18 @@ fun InsightsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (summary?.suggestions?.isNotEmpty() == true) {
+                item {
+                    Text(
+                        text = strings.suggestionsTitle,
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                }
+                items(summary.suggestions) { suggestion ->
+                    SuggestionCard(suggestion = suggestion)
+                }
+            }
+
             if (summary?.subscriptions?.isNotEmpty() == true) {
                 item {
                     Text(
@@ -89,7 +102,7 @@ fun InsightsScreen(
                 }
             }
 
-            if (summary == null || summary.subscriptions.isNullOrEmpty()) {
+            if (summary == null || summary.subscriptions.isNullOrEmpty() && summary.suggestions.isNullOrEmpty()) {
                 item {
                     Column(
                         modifier = Modifier
@@ -105,6 +118,31 @@ fun InsightsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionCard(suggestion: Suggestion) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+        )
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = suggestion.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = suggestion.description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer
+            )
         }
     }
 }

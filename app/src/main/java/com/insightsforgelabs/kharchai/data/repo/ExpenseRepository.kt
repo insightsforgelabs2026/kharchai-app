@@ -49,6 +49,26 @@ class ExpenseRepository(
         return expenseDao.observeDrafts()
     }
 
+    suspend fun monthlyCategoryTotals(monthsBack: Int = 3): Map<String, Map<String, Long>> = withContext(Dispatchers.Default) {
+        val expenses = expenseDao.observeByProfile(1L).first()
+        val now = Calendar.getInstance()
+        val currentMonth = now.get(Calendar.MONTH)
+        val currentYear = now.get(Calendar.YEAR)
+
+        val result = mutableMapOf<String, Map<String, Long>>()
+        (0..monthsBack).forEach { offset ->
+            val m = (currentMonth - offset + 12) % 12
+            val y = currentYear - if (currentMonth - offset < 0) 1 else 0
+            val monthKey = String.format(Locale.getDefault(), "%04d-%02d", y, m + 1)
+            val totals = expenses.filter {
+                val cal = Calendar.getInstance().apply { timeInMillis = it.occurredAt }
+                cal.get(Calendar.MONTH) == m && cal.get(Calendar.YEAR) == y
+            }.groupBy { it.category }.mapValues { it.value.sumOf { e -> e.amountPaise } }
+            result[monthKey] = totals
+        }
+        result
+    }
+
     suspend fun exportCsv(profileId: Long): File = withContext(Dispatchers.IO) {
         val expenses = expenseDao.observeByProfile(profileId).first()
         val file = File(context.getExternalFilesDir(null), "kharchai_export_${profileId}_${System.currentTimeMillis()}.csv")
@@ -85,13 +105,15 @@ class ExpenseRepository(
         val subscriptions = detectRecurring(expenses)
         val unusualAlerts = detectUnusual(expenses, currentMonth, currentYear)
         val forecastNextMonthPaise = computeForecast(expenses, currentMonth, currentYear)
+        val suggestions = computeSuggestions(expenses, currentMonth, currentYear, totalThisMonthPaise)
 
         return Summary(
             totalThisMonthPaise = totalThisMonthPaise,
             byCategory = byCategory,
             subscriptions = subscriptions,
             unusualAlerts = unusualAlerts,
-            forecastNextMonthPaise = forecastNextMonthPaise
+            forecastNextMonthPaise = forecastNextMonthPaise,
+            suggestions = suggestions
         )
     }
 
@@ -166,6 +188,79 @@ class ExpenseRepository(
         }
     }
 
+    private fun computeSuggestions(
+        expenses: List<ExpenseEntity>,
+        currentMonth: Int,
+        currentYear: Int,
+        totalThisMonthPaise: Long
+    ): List<Suggestion> {
+        val suggestions = mutableListOf<Suggestion>()
+        if (totalThisMonthPaise == 0L) return suggestions
+
+        // Build monthly category totals for last 3 full months + current
+        val monthlyCategoryTotals = (0..3).map { offset ->
+            val m = (currentMonth - offset + 12) % 12
+            val y = currentYear - if (currentMonth - offset < 0) 1 else 0
+            expenses.filter {
+                val cal = Calendar.getInstance().apply { timeInMillis = it.occurredAt }
+                cal.get(Calendar.MONTH) == m && cal.get(Calendar.YEAR) == y
+            }.groupBy { it.category }.mapValues { it.value.sumOf { e -> e.amountPaise } }
+        }
+
+        val currentMonthTotals = monthlyCategoryTotals[0]
+        val past3MonthsTotals = monthlyCategoryTotals.drop(1)
+
+        // Rule (a): Category spike > 25% above 3-month average
+        currentMonthTotals.forEach { (cat, currentAmount) ->
+            val pastAvgs = past3MonthsTotals.mapNotNull { it[cat] }
+            if (pastAvgs.isNotEmpty()) {
+                val avg = pastAvgs.average().toLong()
+                if (avg > 0 && currentAmount > avg * 1.25) {
+                    val pct = ((currentAmount - avg) * 100 / avg).toInt()
+                    val extra = currentAmount - avg
+                    val weeklyCap = avg / 4 // suggest capping at historical weekly avg
+                    suggestions.add(
+                        Suggestion(
+                            category = cat,
+                            title = "$cat is up $pct% vs your recent average",
+                            description = "You spent an extra \u20B9${extra / 100} this month. Consider a weekly cap of \u20B9${weeklyCap / 100}.",
+                            amountExtraPaise = extra,
+                            weeklyCapPaise = weeklyCap
+                        )
+                    )
+                }
+            }
+        }
+
+        // Rule (b): Top category > 40% of month spend
+        val topCategory = currentMonthTotals.maxByOrNull { it.value }
+        if (topCategory != null && topCategory.value > totalThisMonthPaise * 0.4) {
+            val share = (topCategory.value * 100 / totalThisMonthPaise).toInt()
+            suggestions.add(
+                Suggestion(
+                    category = topCategory.key,
+                    title = "$share% of your spending is on ${topCategory.key}",
+                    description = "Your spending is heavily concentrated. Try diversifying or setting a sub-budget for this category."
+                )
+            )
+        }
+
+        // Rule (c): Review largest subscription
+        val recurring = detectRecurring(expenses)
+        val largestSub = recurring.maxByOrNull { it.amountPaise }
+        if (largestSub != null) {
+            suggestions.add(
+                Suggestion(
+                    category = largestSub.category,
+                    title = "Review your largest recurring payment",
+                    description = "You pay ~\u20B9${largestSub.amountPaise / 100} for ${largestSub.category}. Check if you still use it."
+                )
+            )
+        }
+
+        return suggestions.take(3)
+    }
+
     // IngestSink implementation — called from system receivers/listeners on
     // arbitrary threads, so we hop onto our own scope for the DB insert.
     override fun onParsedTxn(txn: ParsedTxn) {
@@ -190,7 +285,8 @@ data class Summary(
     val byCategory: Map<String, Long>,
     val subscriptions: List<RecurringItem>,
     val unusualAlerts: List<String>,
-    val forecastNextMonthPaise: Long
+    val forecastNextMonthPaise: Long,
+    val suggestions: List<Suggestion>
 )
 
 data class RecurringItem(
@@ -198,4 +294,12 @@ data class RecurringItem(
     val amountPaise: Long,
     val frequencyMonths: Int,
     val lastOccurrence: Long
+)
+
+data class Suggestion(
+    val category: String,
+    val title: String,
+    val description: String,
+    val amountExtraPaise: Long? = null,
+    val weeklyCapPaise: Long? = null
 )
