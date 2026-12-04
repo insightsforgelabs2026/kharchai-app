@@ -62,6 +62,7 @@ import com.insightsforgelabs.kharchai.ui.insights.InsightsScreen
 import com.insightsforgelabs.kharchai.ui.nav.Screen
 import com.insightsforgelabs.kharchai.ui.onboarding.ActivationScreen
 import com.insightsforgelabs.kharchai.ui.onboarding.OnboardingScreen
+import com.insightsforgelabs.kharchai.ui.history.HistoryScreen
 import com.insightsforgelabs.kharchai.ui.settings.SettingsScreen
 import com.insightsforgelabs.kharchai.ui.theme.KharchAITheme
 import kotlinx.coroutines.CoroutineScope
@@ -95,6 +96,9 @@ class MainActivity : ComponentActivity() {
     private val _drafts = MutableStateFlow<List<ExpenseEntity>>(emptyList())
     private val drafts: StateFlow<List<ExpenseEntity>> = _drafts
 
+    private val _expenses = MutableStateFlow<List<ExpenseEntity>>(emptyList())
+    private val expenses: StateFlow<List<ExpenseEntity>> = _expenses
+
     private val _startupError = MutableStateFlow<String?>(null)
     private val startupError: StateFlow<String?> = _startupError
 
@@ -121,6 +125,13 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 repository.observeDrafts().collect { _drafts.value = it }
+            } catch (t: Throwable) {
+                _startupError.value = t.stackTraceToString()
+            }
+        }
+        lifecycleScope.launch {
+            try {
+                repository.observeByProfile(DEFAULT_PROFILE_ID).collect { _expenses.value = it }
             } catch (t: Throwable) {
                 _startupError.value = t.stackTraceToString()
             }
@@ -177,6 +188,7 @@ class MainActivity : ComponentActivity() {
                             repository = repository,
                             summaryFlow = summary,
                             draftsFlow = drafts,
+                            expensesFlow = expenses,
                             onLanguageChange = { _languageCode.value = it },
                             currentLanguageCode = lang,
                             currentThemeMode = themeMode,
@@ -239,6 +251,7 @@ fun KharchAINavHost(
     repository: ExpenseRepository,
     summaryFlow: StateFlow<Summary?>,
     draftsFlow: StateFlow<List<ExpenseEntity>>,
+    expensesFlow: StateFlow<List<ExpenseEntity>>,
     onLanguageChange: (String) -> Unit,
     currentLanguageCode: String,
     currentThemeMode: ThemeManager.ThemeMode,
@@ -253,6 +266,7 @@ fun KharchAINavHost(
     val isActivated by activationManager.isActivated().collectAsState(initial = false)
     val summary by summaryFlow.collectAsState()
     val drafts by draftsFlow.collectAsState()
+    val expenses by expensesFlow.collectAsState()
     var activationInvalid by remember { mutableStateOf(false) }
 
     val startDestination = if (isActivated) Screen.Home.route else Screen.Onboarding.route
@@ -301,6 +315,7 @@ fun KharchAINavHost(
                 summary = summary,
                 onAddExpense = { navController.navigate(Screen.AddExpense.route) },
                 onNavigateToDrafts = { navController.navigate(Screen.Drafts.route) },
+                onNavigateToHistory = { navController.navigate(Screen.History.route) },
                 onNavigateToInsights = { navController.navigate(Screen.Insights.route) },
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
                 onSyncSmsHistory = onSyncSmsHistory
@@ -341,6 +356,14 @@ fun KharchAINavHost(
                         dao.getById(id)?.let { repository.deleteExpense(it) }
                     }
                 }
+            )
+        }
+        composable(Screen.History.route) {
+            HistoryScreen(
+                strings = strings,
+                expenses = expenses,
+                onBack = { navController.popBackStack() },
+                onConfirmDraft = { id -> scope.launch { repository.confirmDraft(id) } }
             )
         }
         composable(Screen.Insights.route) {

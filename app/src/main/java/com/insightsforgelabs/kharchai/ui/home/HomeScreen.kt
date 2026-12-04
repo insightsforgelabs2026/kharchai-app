@@ -42,6 +42,7 @@ fun HomeScreen(
     summary: Summary?,
     onAddExpense: () -> Unit,
     onNavigateToDrafts: () -> Unit,
+    onNavigateToHistory: () -> Unit,
     onNavigateToInsights: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onSyncSmsHistory: () -> Unit,
@@ -76,6 +77,26 @@ fun HomeScreen(
                     strings = strings,
                     totalPaise = summary?.totalThisMonthPaise ?: 0L
                 )
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onNavigateToDrafts,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.drafts)
+                    }
+                    OutlinedButton(
+                        onClick = onNavigateToHistory,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.historyTitle)
+                    }
+                }
             }
 
             if (summary?.unusualAlerts?.isNotEmpty() == true) {

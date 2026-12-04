@@ -22,7 +22,7 @@ interface AppStrings {
     val note: String
     val save: String
     val drafts: String
-    val confirm: String
+    val confirm: String get() = "Confirm"
     val edit: String
     val discard: String
     val subscriptions: String
@@ -97,6 +97,9 @@ interface AppStrings {
     val syncHistoryNone: String get() = "No new transactions found in SMS history"
     val suggestionsTitle: String get() = "Suggestions"
     val suggestionsAction: String get() = "What you can do"
+    val historyTitle: String get() = "History"
+    val historyEmpty: String get() = "No expenses yet — add one or sync SMS history"
+    val draftLabel: String get() = "Draft"
 
 }
 
