@@ -34,6 +34,9 @@ abstract class KharchaiDatabase : RoomDatabase() {
         }
 
         private fun buildDatabase(context: Context): KharchaiDatabase {
+            // sqlcipher-android 4.5.x does NOT auto-load the native library;
+            // nativeOpen fails with UnsatisfiedLinkError unless we load it first.
+            System.loadLibrary("sqlcipher")
             val passphrase = KeyStoreManager.getOrCreatePassphrase(context)
             val factory = SupportOpenHelperFactory(passphrase)
             return Room.databaseBuilder(
