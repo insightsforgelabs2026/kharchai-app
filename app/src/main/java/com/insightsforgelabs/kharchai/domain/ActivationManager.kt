@@ -21,12 +21,16 @@ class ActivationManager(private val context: Context) {
     }
 
     suspend fun activate(code: String): Boolean {
-        val isValid = code.startsWith("KHARCHAI-") && code.removePrefix("KHARCHAI-").length >= 8
-                && code.removePrefix("KHARCHAI-").all { it.isLetterOrDigit() }
+        // Normalize: phone keyboards lowercase, autocorrect adds spaces/dots,
+        // copy-paste can carry invisible whitespace. Accept any reasonable casing
+        // and surrounding whitespace; the stored code is always canonical uppercase.
+        val normalized = code.trim().uppercase().replace(" ", "").replace(" ", "")
+        val isValid = normalized.startsWith("KHARCHAI-") && normalized.removePrefix("KHARCHAI-").length >= 8
+                && normalized.removePrefix("KHARCHAI-").all { it.isLetterOrDigit() }
         if (isValid) {
             context.dataStore.edit { prefs ->
                 prefs[activatedKey] = true
-                prefs[codeKey] = code
+                prefs[codeKey] = normalized
             }
         }
         // TODO: in later version verify code via offline HMAC
