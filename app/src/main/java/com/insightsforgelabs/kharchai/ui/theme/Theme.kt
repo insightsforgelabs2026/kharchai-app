@@ -32,19 +32,19 @@ private val LightColorScheme = lightColorScheme(
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = EmeraldPrimary,
-    onPrimary = EmeraldOnPrimary,
-    primaryContainer = EmeraldPrimaryContainer,
-    onPrimaryContainer = EmeraldOnPrimaryContainer,
-    secondary = GoldSecondary,
-    onSecondary = GoldOnSecondary,
-    secondaryContainer = GoldSecondaryContainer,
-    onSecondaryContainer = GoldOnSecondaryContainer,
+    primary = DarkEmeraldPrimary,
+    onPrimary = DarkEmeraldOnPrimary,
+    primaryContainer = DarkEmeraldPrimaryContainer,
+    onPrimaryContainer = DarkEmeraldOnPrimaryContainer,
+    secondary = DarkGoldSecondary,
+    onSecondary = DarkGoldOnSecondary,
+    secondaryContainer = DarkGoldSecondaryContainer,
+    onSecondaryContainer = DarkGoldOnSecondaryContainer,
     background = DarkBackground,
     onBackground = DarkOnBackground,
     surface = DarkSurface,
     onSurface = DarkOnSurface,
-    error = ErrorRed,
+    error = DarkErrorRed,
 )
 
 @Composable
@@ -65,7 +65,7 @@ fun KharchAITheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            window.statusBarColor = colorScheme.primary.toArgb()
+            window.statusBarColor = colorScheme.background.toArgb()
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
         }
     }
