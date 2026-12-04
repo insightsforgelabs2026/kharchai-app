@@ -24,7 +24,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -128,15 +131,9 @@ fun AiScreen(
                             )
                             if (onAsk != null) {
                                 Spacer(modifier = Modifier.height(16.dp))
-                                var question by androidx.compose.runtime.remember {
-                                    androidx.compose.runtime.mutableStateOf("")
-                                }
-                                var answer by androidx.compose.runtime.remember {
-                                    androidx.compose.runtime.mutableStateOf<String?>(null)
-                                }
-                                var asking by androidx.compose.runtime.remember {
-                                    androidx.compose.runtime.mutableStateOf(false)
-                                }
+                                var question by remember { mutableStateOf("") }
+                                var answer by remember { mutableStateOf<String?>(null) }
+                                var asking by remember { mutableStateOf(false) }
                                 androidx.compose.material3.OutlinedTextField(
                                     value = question,
                                     onValueChange = { question = it },
