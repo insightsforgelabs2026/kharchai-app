@@ -23,9 +23,6 @@ interface ExpenseDao {
     @Query("UPDATE expenses SET category = :category WHERE id = :id")
     suspend fun updateCategory(id: Long, category: String)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(expenses: List<ExpenseEntity>): List<Long>
-
     @Update
     suspend fun update(expense: ExpenseEntity)
 

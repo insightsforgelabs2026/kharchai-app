@@ -82,8 +82,8 @@ class SmsHistorySync(
                     val body = cursor.getString(idxBody) ?: continue
                     val date = cursor.getLong(idxDate)
 
-                    val parsed = BankParser.parse(address, body) ?: run { skipped++; continue }
-                    if (parsed.direction != Direction.DEBIT) { skipped++; continue }
+                    val parsed = BankParser.parse(address, body)
+                    if (parsed == null || parsed.direction != Direction.DEBIT) { skipped++; continue }
 
                     val note = buildString {
                         append("${parsed.bank}: ${parsed.merchant}")
