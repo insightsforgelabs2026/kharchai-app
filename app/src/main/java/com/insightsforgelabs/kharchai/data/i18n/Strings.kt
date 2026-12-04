@@ -107,6 +107,9 @@ interface AppStrings {
     val aiDeleteModel: String get() = "Delete model"
     val aiDownloadFailed: String get() = "Download failed"
     val aiRetry: String get() = "Retry"
+    val aiAskHint: String get() = "Ask about your money"
+    val aiAskButton: String get() = "Ask"
+    val incomeThisMonth: String get() = "Income this month"
 
 }
 

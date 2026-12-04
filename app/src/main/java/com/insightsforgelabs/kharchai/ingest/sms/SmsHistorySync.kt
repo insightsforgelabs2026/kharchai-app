@@ -82,8 +82,12 @@ class SmsHistorySync(
                     val body = cursor.getString(idxBody) ?: continue
                     val date = cursor.getLong(idxDate)
 
+                    val hash = BankParser.messageHash(address, body)
+                    if (expenseDao.existsBySmsHash(hash)) { skipped++; continue }
+
                     val parsed = BankParser.parse(address, body)
-                    if (parsed == null || parsed.direction != Direction.DEBIT) { skipped++; continue }
+                    if (parsed == null) { skipped++; continue }
+                    val isCredit = parsed.direction == Direction.CREDIT
 
                     val note = buildString {
                         append("${parsed.bank}: ${parsed.merchant}")
@@ -101,12 +105,13 @@ class SmsHistorySync(
                     batch.add(
                         ExpenseEntity(
                             amountPaise = parsed.amountPaise,
-                            category = repository.categorize(note, parsed.merchant),
+                            category = if (isCredit) "Income" else repository.categorize(note, parsed.merchant),
                             note = note,
                             source = "sms",
                             occurredAt = date,
                             profileId = 1L,
-                            isDraft = true
+                            isDraft = true,
+                            smsHash = hash
                         )
                     )
                     importedDates.add(date)

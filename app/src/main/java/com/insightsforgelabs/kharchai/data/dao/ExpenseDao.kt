@@ -50,6 +50,9 @@ interface ExpenseDao {
     @Query("SELECT COUNT(*) > 0 FROM expenses WHERE note = :note AND amountPaise = :amountPaise AND occurredAt BETWEEN :start AND :end")
     suspend fun existsByNoteAmountDateRange(note: String, amountPaise: Long, start: Long, end: Long): Boolean
 
+    @Query("SELECT COUNT(*) > 0 FROM expenses WHERE smsHash = :hash AND smsHash != ''")
+    suspend fun existsBySmsHash(hash: String): Boolean
+
     @Query("SELECT * FROM expenses WHERE profileId = :profileId AND occurredAt >= :start ORDER BY occurredAt DESC")
     suspend fun getSince(profileId: Long, start: Long): List<ExpenseEntity>
 

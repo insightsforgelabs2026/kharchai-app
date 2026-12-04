@@ -88,15 +88,21 @@ class ExpenseRepository(
         emit(computeSummary(expenses))
     }.flowOn(Dispatchers.Default)
 
-    private fun computeSummary(expenses: List<ExpenseEntity>): Summary {
+    private fun computeSummary(allExpenses: List<ExpenseEntity>): Summary {
         val now = Calendar.getInstance()
         val currentMonth = now.get(Calendar.MONTH)
         val currentYear = now.get(Calendar.YEAR)
 
-        val thisMonthExpenses = expenses.filter {
-            val cal = Calendar.getInstance().apply { timeInMillis = it.occurredAt }
-            cal.get(Calendar.MONTH) == currentMonth && cal.get(Calendar.YEAR) == currentYear
+        // Income (credit direction) is tracked separately — never inflates spend totals.
+        val expenses = allExpenses.filter { it.category != "Income" }
+
+        fun isThisMonth(e: ExpenseEntity): Boolean {
+            val cal = Calendar.getInstance().apply { timeInMillis = e.occurredAt }
+            return cal.get(Calendar.MONTH) == currentMonth && cal.get(Calendar.YEAR) == currentYear
         }
+        val thisMonthExpenses = expenses.filter { isThisMonth(it) }
+        val incomeThisMonthPaise = allExpenses.filter { it.category == "Income" && isThisMonth(it) }
+            .sumOf { it.amountPaise }
 
         val totalThisMonthPaise = thisMonthExpenses.sumOf { it.amountPaise }
         val byCategory = thisMonthExpenses.groupBy { it.category }
@@ -113,8 +119,90 @@ class ExpenseRepository(
             subscriptions = subscriptions,
             unusualAlerts = unusualAlerts,
             forecastNextMonthPaise = forecastNextMonthPaise,
-            suggestions = suggestions
+            suggestions = suggestions,
+            incomeThisMonthPaise = incomeThisMonthPaise
         )
+    }
+
+    // ---------- Deterministic Q&A engine (powers Ask AI until the GGUF runtime ships) ----------
+
+    private val monthNames = listOf(
+        "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december"
+    )
+
+    /**
+     * Answers plain-language money questions from the local database.
+     * Deterministic and fully offline — same contract as the rest of the rules engine.
+     */
+    suspend fun answerQuestion(rawQuery: String): String = withContext(Dispatchers.Default) {
+        val q = rawQuery.lowercase().trim()
+        val all = expenseDao.observeByProfile(1L).first()
+        val expenses = all.filter { it.category != "Income" }
+        val now = Calendar.getInstance()
+
+        // Resolve target month: named month, "last month", or current month
+        val namedMonth = monthNames.indexOfFirst { it in q }
+        val targetCal = Calendar.getInstance()
+        when {
+            namedMonth >= 0 -> targetCal.set(Calendar.MONTH, namedMonth)
+            "last month" in q -> targetCal.add(Calendar.MONTH, -1)
+        }
+        val tm = targetCal.get(Calendar.MONTH)
+        val ty = targetCal.get(Calendar.YEAR)
+        val monthLabel = "${monthNames[tm].replaceFirstChar { it.uppercase() }} $ty"
+
+        fun inTargetMonth(e: ExpenseEntity): Boolean {
+            val c = Calendar.getInstance().apply { timeInMillis = e.occurredAt }
+            return c.get(Calendar.MONTH) == tm && c.get(Calendar.YEAR) == ty
+        }
+        fun inr(paise: Long) = "₹" + java.text.NumberFormat.getInstance(java.util.Locale("en", "IN"))
+            .format(paise / 100.0)
+
+        val monthExpenses = expenses.filter { inTargetMonth(it) }
+        val monthIncome = all.filter { it.category == "Income" && inTargetMonth(it) }.sumOf { it.amountPaise }
+
+        when {
+            "income" in q || "credited" in q || "salary" in q ->
+                "Your income in $monthLabel was ${inr(monthIncome)}."
+
+            "forecast" in q || "next month" in q -> {
+                val f = computeForecast(expenses, now.get(Calendar.MONTH), now.get(Calendar.YEAR))
+                "Based on your recent pattern, next month looks like about ${inr(f)}."
+            }
+
+            "top" in q || "highest" in q || "most" in q || "biggest" in q && "expense" !in q -> {
+                val byCat = monthExpenses.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.amountPaise } }
+                val top = byCat.maxByOrNull { it.value }
+                if (top == null) "No expenses recorded in $monthLabel."
+                else "Your biggest category in $monthLabel was ${top.key} at ${inr(top.value)}."
+            }
+
+            "biggest expense" in q || "largest expense" in q -> {
+                val big = monthExpenses.maxByOrNull { it.amountPaise }
+                if (big == null) "No expenses recorded in $monthLabel."
+                else "Your biggest single expense in $monthLabel was ${inr(big.amountPaise)} — ${big.note}."
+            }
+
+            "how much" in q || "total" in q || "spend" in q || "spent" in q -> {
+                // "how much on X" → filter by keyword; otherwise month total
+                val stop = setOf("how", "much", "did", "i", "spend", "spent", "on", "in", "the", "a",
+                    "this", "last", "month", "total", "what", "was", "my", "for", "at", "of") + monthNames.toSet()
+                val keyword = q.split(Regex("[^a-z]+")).filter { it.isNotBlank() && it !in stop }
+                    .joinToString(" ")
+                if (keyword.isBlank()) {
+                    "You spent ${inr(monthExpenses.sumOf { it.amountPaise })} in $monthLabel."
+                } else {
+                    val hits = monthExpenses.filter {
+                        it.note.lowercase().contains(keyword) || it.category.lowercase().contains(keyword)
+                    }
+                    if (hits.isEmpty()) "No expenses matching \"$keyword\" in $monthLabel."
+                    else "You spent ${inr(hits.sumOf { it.amountPaise })} on $keyword in $monthLabel across ${hits.size} transaction(s)."
+                }
+            }
+
+            else -> "I can answer things like: \"How much on Swiggy in November?\", \"Top category last month\", \"Biggest expense\", \"Income this month\", \"Forecast\"."
+        }
     }
 
     private fun detectRecurring(expenses: List<ExpenseEntity>): List<RecurringItem> {
@@ -264,21 +352,24 @@ class ExpenseRepository(
     // IngestSink implementation — called from system receivers/listeners on
     // arbitrary threads, so we hop onto our own scope for the DB insert.
     override fun onParsedTxn(txn: ParsedTxn) {
-        if (txn.direction != com.insightsforgelabs.kharchai.ingest.parser.Direction.DEBIT) return
         ingestScope.launch(Dispatchers.IO) {
             seedCategoryRulesIfNeeded()
+            // Hash dedupe: same message via SMS receiver + notification listener = one row
+            if (txn.smsHash.isNotEmpty() && expenseDao.existsBySmsHash(txn.smsHash)) return@launch
+            val isCredit = txn.direction == com.insightsforgelabs.kharchai.ingest.parser.Direction.CREDIT
             val note = buildString {
                 append("${txn.bank}: ${txn.merchant}")
                 txn.accountHint?.let { append(" · A/c $it") }
             }
             val draft = ExpenseEntity(
                 amountPaise = txn.amountPaise,
-                category = categorize(note, txn.merchant),
+                category = if (isCredit) "Income" else categorize(note, txn.merchant),
                 note = note,
                 source = txn.source,
                 occurredAt = System.currentTimeMillis(),
                 profileId = 1, // default profile TODO: allow profile selection
-                isDraft = true
+                isDraft = true,
+                smsHash = txn.smsHash
             )
             expenseDao.insert(draft)
         }
@@ -325,7 +416,8 @@ data class Summary(
     val subscriptions: List<RecurringItem>,
     val unusualAlerts: List<String>,
     val forecastNextMonthPaise: Long,
-    val suggestions: List<Suggestion>
+    val suggestions: List<Suggestion>,
+    val incomeThisMonthPaise: Long = 0
 )
 
 data class RecurringItem(

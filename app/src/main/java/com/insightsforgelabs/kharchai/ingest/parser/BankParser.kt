@@ -8,7 +8,8 @@ data class ParsedTxn(
     val direction: Direction,
     val bank: String,
     val source: String = "sms",
-    val accountHint: String? = null
+    val accountHint: String? = null,
+    val smsHash: String = ""
 )
 
 enum class Direction { DEBIT, CREDIT }
@@ -105,18 +106,34 @@ object BankParser {
         }
 
         // Generic fallback — only for verified financial sender IDs (kills promo FPs)
-        if (isFinancialSender(sender) && debitWords.matcher(text).find() && !creditWords.matcher(text).find()) {
-            val amountPaise = extractAmount(text) ?: return null
-            return ParsedTxn(
-                amountPaise = amountPaise,
-                merchant = cleanMerchant(extractMerchantRaw(text)),
-                direction = Direction.DEBIT,
-                bank = sender ?: "Unknown",
-                accountHint = extractAccountHint(text)
-            )
+        if (isFinancialSender(sender)) {
+            val hasDebit = debitWords.matcher(text).find()
+            val hasCredit = creditWords.matcher(text).find()
+            val direction = when {
+                hasDebit && !hasCredit -> Direction.DEBIT
+                hasCredit && !hasDebit -> Direction.CREDIT
+                else -> null
+            }
+            if (direction != null) {
+                val amountPaise = extractAmount(text) ?: return null
+                return ParsedTxn(
+                    amountPaise = amountPaise,
+                    merchant = cleanMerchant(extractMerchantRaw(text)),
+                    direction = direction,
+                    bank = sender ?: "Unknown",
+                    accountHint = extractAccountHint(text)
+                )
+            }
         }
 
         return null
+    }
+
+    /** SHA-256 of normalized sender+body — stable dedupe key across SMS and notification paths. */
+    fun messageHash(sender: String?, body: String): String {
+        val normalized = "${sender.orEmpty().uppercase()}|${body.trim().replace(Regex("\\s+"), " ")}"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        return digest.digest(normalized.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
     internal fun cleanMerchant(raw: String?): String {

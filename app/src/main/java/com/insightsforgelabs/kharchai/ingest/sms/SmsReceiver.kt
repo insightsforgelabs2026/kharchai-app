@@ -19,7 +19,7 @@ class SmsReceiver : BroadcastReceiver() {
             val body = sms?.messageBody ?: continue
             val parsed = BankParser.parse(sender, body)
             if (parsed != null) {
-                sink.onParsedTxn(parsed)
+                sink.onParsedTxn(parsed.copy(smsHash = BankParser.messageHash(sender, body)))
             }
         }
     }

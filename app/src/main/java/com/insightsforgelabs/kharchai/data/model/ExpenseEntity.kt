@@ -13,5 +13,7 @@ data class ExpenseEntity(
     val source: String, // manual|sms|notification|voice
     val occurredAt: Long,
     val profileId: Long,
-    val isDraft: Boolean = false
+    val isDraft: Boolean = false,
+    @androidx.room.ColumnInfo(defaultValue = "")
+    val smsHash: String = "" // SHA-256 of sender+body — bulletproof dedupe across SMS + notification paths
 )

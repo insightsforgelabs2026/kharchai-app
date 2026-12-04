@@ -75,7 +75,8 @@ fun HomeScreen(
             item {
                 MonthTotalCard(
                     strings = strings,
-                    totalPaise = summary?.totalThisMonthPaise ?: 0L
+                    totalPaise = summary?.totalThisMonthPaise ?: 0L,
+                    incomePaise = summary?.incomeThisMonthPaise ?: 0L
                 )
             }
 
@@ -159,7 +160,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun MonthTotalCard(strings: AppStrings, totalPaise: Long) {
+private fun MonthTotalCard(strings: AppStrings, totalPaise: Long, incomePaise: Long) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -179,6 +180,14 @@ private fun MonthTotalCard(strings: AppStrings, totalPaise: Long) {
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
+            if (incomePaise > 0) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "${strings.incomeThisMonth}: ${formatRupees(incomePaise)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
         }
     }
 }

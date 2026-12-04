@@ -38,6 +38,7 @@ fun AiScreen(
     strings: AppStrings,
     modelManager: ModelManager,
     onBack: () -> Unit,
+    onAsk: (suspend (String) -> String)? = null,
     modifier: Modifier = Modifier
 ) {
     val status by modelManager.status.collectAsState()
@@ -125,6 +126,49 @@ fun AiScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (onAsk != null) {
+                                Spacer(modifier = Modifier.height(16.dp))
+                                var question by androidx.compose.runtime.remember {
+                                    androidx.compose.runtime.mutableStateOf("")
+                                }
+                                var answer by androidx.compose.runtime.remember {
+                                    androidx.compose.runtime.mutableStateOf<String?>(null)
+                                }
+                                var asking by androidx.compose.runtime.remember {
+                                    androidx.compose.runtime.mutableStateOf(false)
+                                }
+                                androidx.compose.material3.OutlinedTextField(
+                                    value = question,
+                                    onValueChange = { question = it },
+                                    label = { Text(strings.aiAskHint) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            asking = true
+                                            answer = try { onAsk(question) } catch (t: Throwable) {
+                                                "Sorry, couldn't answer that."
+                                            }
+                                            asking = false
+                                        }
+                                    },
+                                    enabled = question.isNotBlank() && !asking,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (asking) "…" else strings.aiAskButton)
+                                }
+                                answer?.let {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = it,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
                             Spacer(modifier = Modifier.height(12.dp))
                             OutlinedButton(
                                 onClick = { scope.launch { modelManager.delete() } },

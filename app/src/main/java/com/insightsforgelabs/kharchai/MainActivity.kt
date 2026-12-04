@@ -381,7 +381,8 @@ fun KharchAINavHost(
             AiScreen(
                 strings = strings,
                 modelManager = modelManager,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onAsk = { q -> repository.answerQuestion(q) }
             )
         }
         composable(Screen.Settings.route) {

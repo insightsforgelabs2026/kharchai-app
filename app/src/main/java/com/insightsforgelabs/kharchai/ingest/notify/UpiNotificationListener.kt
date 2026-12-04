@@ -36,7 +36,12 @@ class UpiNotificationListener : NotificationListenerService() {
 
         val parsed = BankParser.parse(sender = null, text = combined)
         if (parsed != null) {
-            sinkRef.onParsedTxn(parsed.copy(source = "notification"))
+            sinkRef.onParsedTxn(
+                parsed.copy(
+                    source = "notification",
+                    smsHash = BankParser.messageHash(pkg, combined)
+                )
+            )
         }
     }
 

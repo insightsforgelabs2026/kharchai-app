@@ -18,7 +18,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
     entities = [ExpenseEntity::class, ProfileEntity::class, CategoryRuleEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class KharchaiDatabase : RoomDatabase() {
@@ -29,6 +29,13 @@ abstract class KharchaiDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: KharchaiDatabase? = null
+
+        /** v1 → v2: adds smsHash dedupe column. Preserves all existing data. */
+        private val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN smsHash TEXT NOT NULL DEFAULT ''")
+            }
+        }
 
         fun getInstance(context: Context): KharchaiDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -48,6 +55,7 @@ abstract class KharchaiDatabase : RoomDatabase() {
                 "kharchai.db"
             )
                 .openHelperFactory(factory)
+                .addMigrations(MIGRATION_1_2)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                         super.onCreate(db)
