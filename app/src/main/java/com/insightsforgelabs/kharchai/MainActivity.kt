@@ -1,0 +1,298 @@
+package com.insightsforgelabs.kharchai
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.insightsforgelabs.kharchai.data.db.KharchaiDatabase
+import com.insightsforgelabs.kharchai.data.i18n.AppStrings
+import com.insightsforgelabs.kharchai.data.i18n.EnStrings
+import com.insightsforgelabs.kharchai.data.i18n.appStringsForLanguageCode
+import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
+import com.insightsforgelabs.kharchai.data.model.ProfileEntity
+import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
+import com.insightsforgelabs.kharchai.data.repo.Summary
+import com.insightsforgelabs.kharchai.domain.ActivationManager
+import com.insightsforgelabs.kharchai.domain.UpdateChecker
+import com.insightsforgelabs.kharchai.ingest.IngestBus
+import com.insightsforgelabs.kharchai.ui.add.AddExpenseScreen
+import com.insightsforgelabs.kharchai.ui.ai.AiScreen
+import com.insightsforgelabs.kharchai.ui.drafts.DraftsScreen
+import com.insightsforgelabs.kharchai.ui.home.HomeScreen
+import com.insightsforgelabs.kharchai.ui.insights.InsightsScreen
+import com.insightsforgelabs.kharchai.ui.nav.Screen
+import com.insightsforgelabs.kharchai.ui.onboarding.ActivationScreen
+import com.insightsforgelabs.kharchai.ui.onboarding.OnboardingScreen
+import com.insightsforgelabs.kharchai.ui.settings.SettingsScreen
+import com.insightsforgelabs.kharchai.ui.theme.KharchAITheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+val LocalAppStrings = compositionLocalOf<AppStrings> { EnStrings }
+
+class MainActivity : ComponentActivity() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val db by lazy { KharchaiDatabase.getInstance(applicationContext) }
+    private val repository by lazy {
+        ExpenseRepository(db.expenseDao(), db.profileDao(), db.categoryRuleDao(), applicationContext, appScope)
+    }
+    private val activationManager by lazy { ActivationManager(applicationContext) }
+    private val updateChecker = UpdateChecker()
+
+    private val _languageCode = MutableStateFlow("en")
+    private val languageCode: StateFlow<String> = _languageCode
+
+    private val _summary = MutableStateFlow<Summary?>(null)
+    private val summary: StateFlow<Summary?> = _summary
+
+    private val _drafts = MutableStateFlow<List<ExpenseEntity>>(emptyList())
+    private val drafts: StateFlow<List<ExpenseEntity>> = _drafts
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Register the ingest sink so SMS / notification parsing lands in the DB.
+        IngestBus.sink = repository
+
+        // Stream data to the UI.
+        lifecycleScope.launch {
+            repository.observeSummary(DEFAULT_PROFILE_ID).collect { _summary.value = it }
+        }
+        lifecycleScope.launch {
+            repository.observeDrafts().collect { _drafts.value = it }
+        }
+
+        setContent {
+            val lang by languageCode.collectAsState()
+            val strings = remember(lang) { appStringsForLanguageCode(lang) }
+
+            KharchAITheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    CompositionLocalProvider(LocalAppStrings provides strings) {
+                        KharchAINavHost(
+                            strings = strings,
+                            activationManager = activationManager,
+                            updateChecker = updateChecker,
+                            repository = repository,
+                            summaryFlow = summary,
+                            draftsFlow = drafts,
+                            onLanguageChange = { _languageCode.value = it },
+                            currentLanguageCode = lang,
+                            onShareCsv = { shareCsv() },
+                            onOpenUrl = { openUrl(it) },
+                            showToast = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun shareCsv() {
+        lifecycleScope.launch {
+            val file = repository.exportCsv(DEFAULT_PROFILE_ID)
+            val uri = FileProvider.getUriForFile(
+                this@MainActivity,
+                "${applicationContext.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Export KharchAI data"))
+        }
+    }
+
+    private fun openUrl(url: String) {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+
+    companion object {
+        const val DEFAULT_PROFILE_ID = 1L
+    }
+}
+
+@Composable
+fun KharchAINavHost(
+    strings: AppStrings,
+    activationManager: ActivationManager,
+    updateChecker: UpdateChecker,
+    repository: ExpenseRepository,
+    summaryFlow: StateFlow<Summary?>,
+    draftsFlow: StateFlow<List<ExpenseEntity>>,
+    onLanguageChange: (String) -> Unit,
+    currentLanguageCode: String,
+    onShareCsv: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    showToast: (String) -> Unit
+) {
+    val navController = rememberNavController()
+    val scope = rememberCoroutineScope()
+    val isActivated by activationManager.isActivated().collectAsState(initial = false)
+    val summary by summaryFlow.collectAsState()
+    val drafts by draftsFlow.collectAsState()
+    var activationInvalid by remember { mutableStateOf(false) }
+
+    val startDestination = if (isActivated) Screen.Home.route else Screen.Onboarding.route
+
+    NavHost(navController = navController, startDestination = startDestination) {
+        composable(Screen.Onboarding.route) {
+            OnboardingScreen(
+                strings = strings,
+                onContinue = { name, pin ->
+                    scope.launch {
+                        repository // ensure default profile exists with the chosen name
+                        kotlinx.coroutines.withContext(Dispatchers.IO) {
+                            val dao = KharchaiDatabase.getInstance(navController.context.applicationContext).profileDao()
+                            if (dao.getById(MainActivity.DEFAULT_PROFILE_ID) == null) {
+                                dao.insert(ProfileEntity(name = name.ifBlank { "Personal" }, pin = pin?.ifBlank { null }))
+                            }
+                        }
+                        navController.navigate(Screen.Activation.route) {
+                            popUpTo(Screen.Onboarding.route) { inclusive = true }
+                        }
+                    }
+                }
+            )
+        }
+        composable(Screen.Activation.route) {
+            ActivationScreen(
+                strings = strings,
+                onActivate = { code ->
+                    scope.launch {
+                        if (activationManager.activate(code)) {
+                            activationInvalid = false
+                            navController.navigate(Screen.Home.route) {
+                                popUpTo(Screen.Activation.route) { inclusive = true }
+                            }
+                        } else {
+                            activationInvalid = true
+                        }
+                    }
+                },
+                isInvalid = activationInvalid
+            )
+        }
+        composable(Screen.Home.route) {
+            HomeScreen(
+                strings = strings,
+                summary = summary,
+                onAddExpense = { navController.navigate(Screen.AddExpense.route) },
+                onNavigateToDrafts = { navController.navigate(Screen.Drafts.route) },
+                onNavigateToInsights = { navController.navigate(Screen.Insights.route) },
+                onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
+            )
+        }
+        composable(Screen.AddExpense.route) {
+            AddExpenseScreen(
+                strings = strings,
+                onBack = { navController.popBackStack() },
+                onSave = { amountPaise, category, note ->
+                    scope.launch {
+                        repository.addExpense(
+                            ExpenseEntity(
+                                amountPaise = amountPaise,
+                                category = category,
+                                note = note,
+                                source = "manual",
+                                occurredAt = System.currentTimeMillis(),
+                                profileId = MainActivity.DEFAULT_PROFILE_ID,
+                                isDraft = false
+                            )
+                        )
+                        navController.popBackStack()
+                    }
+                }
+            )
+        }
+        composable(Screen.Drafts.route) {
+            DraftsScreen(
+                strings = strings,
+                drafts = drafts,
+                onBack = { navController.popBackStack() },
+                onConfirm = { id -> scope.launch { repository.confirmDraft(id) } },
+                onEdit = { expense -> scope.launch { repository.addExpense(expense.copy(isDraft = false)) } },
+                onDiscard = { id ->
+                    scope.launch {
+                        val dao = KharchaiDatabase.getInstance(navController.context.applicationContext).expenseDao()
+                        dao.getById(id)?.let { repository.deleteExpense(it) }
+                    }
+                }
+            )
+        }
+        composable(Screen.Insights.route) {
+            InsightsScreen(
+                strings = strings,
+                summary = summary,
+                onBack = { navController.popBackStack() },
+                onAskAi = { navController.navigate(Screen.Ai.route) }
+            )
+        }
+        composable(Screen.Ai.route) {
+            AiScreen(
+                strings = strings,
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(Screen.Settings.route) {
+            SettingsScreen(
+                strings = strings,
+                currentLanguageCode = currentLanguageCode,
+                versionName = BuildConfig.VERSION_NAME,
+                onBack = { navController.popBackStack() },
+                onLanguageChange = onLanguageChange,
+                onExportCsv = { onShareCsv() },
+                onCheckUpdates = {
+                    scope.launch {
+                        val latest = updateChecker.check()
+                        if (latest != null) {
+                            onOpenUrl(latest.apkUrl)
+                        } else {
+                            showToast("You're on the latest version")
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    LaunchedEffect(isActivated) {
+        if (!isActivated) {
+            navController.navigate(Screen.Onboarding.route) {
+                popUpTo(0) { inclusive = true }
+            }
+        }
+    }
+}

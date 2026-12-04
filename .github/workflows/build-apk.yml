@@ -1,0 +1,65 @@
+name: Build & Publish APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.4"
+
+      - name: Verify Android SDK
+        run: echo "ANDROID_HOME=$ANDROID_HOME" && ls "$ANDROID_HOME/platforms"
+
+      - name: Decode release keystore
+        run: echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore.jks"
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+
+      - name: Build signed release APK
+        run: gradle :app:assembleRelease --no-daemon
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/keystore.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Upload APK as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kharchai-apk
+          path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Publish APK to website repo
+        run: |
+          git clone --depth 1 "https://x-access-token:${GH_PUSH_TOKEN}@github.com/insightsforgelabs2026/kharchai-site.git" site
+          cp app/build/outputs/apk/release/app-release.apk site/apk/kharchai-v0.1.0-friends.apk
+          cd site
+          git config user.email "hello@insightsforgelabs.com"
+          git config user.name "KharchAI CI"
+          git add apk/kharchai-v0.1.0-friends.apk
+          git commit -m "APK v0.1.0-friends build ${{ github.run_number }}" || echo "no changes"
+          git push
+        env:
+          GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}
+
+      - name: Deploy site to Railway
+        working-directory: site
+        run: |
+          npm install -g --allow-scripts=@railway/cli @railway/cli
+          RAIL=$(find ~/.npm-global /usr/local/lib -name railway -type f -path "*/bin/*" 2>/dev/null | head -1)
+          $RAIL up --detach --service d612b59c-aaa0-4b01-84a4-077455f863ed
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
