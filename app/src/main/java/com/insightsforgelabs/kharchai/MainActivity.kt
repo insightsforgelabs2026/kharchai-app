@@ -6,7 +6,17 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -75,29 +85,51 @@ class MainActivity : ComponentActivity() {
     private val _drafts = MutableStateFlow<List<ExpenseEntity>>(emptyList())
     private val drafts: StateFlow<List<ExpenseEntity>> = _drafts
 
+    private val _startupError = MutableStateFlow<String?>(null)
+    private val startupError: StateFlow<String?> = _startupError
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Register the ingest sink so SMS / notification parsing lands in the DB.
-        IngestBus.sink = repository
+        // Guarded: any DB/native failure surfaces as a visible error screen instead
+        // of a silent crash, so beta testers can report the exact exception.
+        try {
+            IngestBus.sink = repository
+        } catch (t: Throwable) {
+            _startupError.value = t.stackTraceToString()
+        }
 
         // Stream data to the UI.
         lifecycleScope.launch {
-            repository.observeSummary(DEFAULT_PROFILE_ID).collect { _summary.value = it }
+            try {
+                repository.observeSummary(DEFAULT_PROFILE_ID).collect { _summary.value = it }
+            } catch (t: Throwable) {
+                _startupError.value = t.stackTraceToString()
+            }
         }
         lifecycleScope.launch {
-            repository.observeDrafts().collect { _drafts.value = it }
+            try {
+                repository.observeDrafts().collect { _drafts.value = it }
+            } catch (t: Throwable) {
+                _startupError.value = t.stackTraceToString()
+            }
         }
 
         setContent {
             val lang by languageCode.collectAsState()
             val strings = remember(lang) { appStringsForLanguageCode(lang) }
+            val errorText by startupError.collectAsState()
 
             KharchAITheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
+                    val err = errorText
+                    if (err != null) {
+                        StartupErrorScreen(errorText = err)
+                    } else {
                     CompositionLocalProvider(LocalAppStrings provides strings) {
                         KharchAINavHost(
                             strings = strings,
@@ -112,6 +144,7 @@ class MainActivity : ComponentActivity() {
                             onOpenUrl = { openUrl(it) },
                             showToast = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
                         )
+                    }
                     }
                 }
             }
@@ -294,5 +327,39 @@ fun KharchAINavHost(
                 popUpTo(0) { inclusive = true }
             }
         }
+    }
+}
+
+@Composable
+fun StartupErrorScreen(errorText: String) {
+    val clipboard = LocalClipboardManager.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
+        Text(
+            text = "KharchAI hit a startup error",
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.error
+        )
+        Text(
+            text = "Please screenshot or copy this and send it to hello@insightsforgelabs.com",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        Button(
+            onClick = { clipboard.setText(AnnotatedString(errorText)) },
+            modifier = Modifier.padding(top = 16.dp)
+        ) {
+            Text("Copy error details")
+        }
+        Text(
+            text = errorText,
+            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 16.dp)
+        )
     }
 }

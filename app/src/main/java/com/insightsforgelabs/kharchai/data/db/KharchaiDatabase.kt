@@ -11,7 +11,6 @@ import com.insightsforgelabs.kharchai.data.model.CategoryRuleEntity
 import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
 import com.insightsforgelabs.kharchai.data.model.ProfileEntity
 import com.insightsforgelabs.kharchai.data.security.KeyStoreManager
-import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
@@ -35,9 +34,6 @@ abstract class KharchaiDatabase : RoomDatabase() {
         }
 
         private fun buildDatabase(context: Context): KharchaiDatabase {
-            // SQLCipher's native library must be loaded before any DB use,
-            // otherwise the app crashes on first database access.
-            SQLiteDatabase.loadLibs(context.applicationContext)
             val passphrase = KeyStoreManager.getOrCreatePassphrase(context)
             val factory = SupportOpenHelperFactory(passphrase)
             return Room.databaseBuilder(
