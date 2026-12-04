@@ -10,7 +10,10 @@ import com.insightsforgelabs.kharchai.data.dao.ProfileDao
 import com.insightsforgelabs.kharchai.data.model.CategoryRuleEntity
 import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
 import com.insightsforgelabs.kharchai.data.model.ProfileEntity
+import com.insightsforgelabs.kharchai.data.seed.DefaultCategoryRules
 import com.insightsforgelabs.kharchai.data.security.KeyStoreManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
@@ -45,6 +48,18 @@ abstract class KharchaiDatabase : RoomDatabase() {
                 "kharchai.db"
             )
                 .openHelperFactory(factory)
+                .addCallback(object : Callback() {
+                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        super.onCreate(db)
+                        // Seed default category rules on first database creation.
+                        // We use runBlocking because onCreate is synchronous, but the insert
+                        // is suspend. This is safe: it runs once, on a background thread.
+                        runBlocking(Dispatchers.IO) {
+                            getInstance(context).categoryRuleDao()
+                                .insertAll(DefaultCategoryRules.ALL)
+                        }
+                    }
+                })
                 .build()
         }
     }

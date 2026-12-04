@@ -100,6 +100,13 @@ interface AppStrings {
     val historyTitle: String get() = "History"
     val historyEmpty: String get() = "No expenses yet — add one or sync SMS history"
     val draftLabel: String get() = "Draft"
+    val recategorizeTitle: String get() = "Recategorize expenses"
+    val recategorizeDone: String get() = "Recategorized %d expenses"
+    val aiReady: String get() = "AI model ready"
+    val aiReadyDesc: String get() = "The on-device model is downloaded. Natural-language insights arrive in the next update — fully offline."
+    val aiDeleteModel: String get() = "Delete model"
+    val aiDownloadFailed: String get() = "Download failed"
+    val aiRetry: String get() = "Retry"
 
 }
 

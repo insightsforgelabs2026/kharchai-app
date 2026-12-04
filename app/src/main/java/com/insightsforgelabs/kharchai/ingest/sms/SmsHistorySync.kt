@@ -1,14 +1,15 @@
 package com.insightsforgelabs.kharchai.ingest.sms
 
 import android.content.Context
-import android.net.Uri
 import android.provider.Telephony
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.insightsforgelabs.kharchai.data.dao.ExpenseDao
 import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
+import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
 import com.insightsforgelabs.kharchai.ingest.parser.BankParser
+import com.insightsforgelabs.kharchai.ingest.parser.Direction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -16,89 +17,113 @@ import kotlinx.coroutines.withContext
 
 private val Context.smsSyncDataStore by preferencesDataStore(name = "sms_sync")
 
+/** Structured sync outcome — never throws for per-message failures. */
+data class SyncReport(
+    val imported: Int,
+    val skipped: Int,
+    val failed: Int
+)
+
 class SmsHistorySync(
     private val context: Context,
-    private val expenseDao: ExpenseDao
+    private val expenseDao: ExpenseDao,
+    private val repository: ExpenseRepository
 ) {
     private val lastSyncKey = longPreferencesKey("last_sync_timestamp")
 
     /**
      * Scans the phone's SMS inbox for bank/UPI transaction messages from the last [months]
-     * and inserts them as draft expenses. Returns the count of newly imported transactions.
+     * and inserts them as categorized draft expenses, in batches.
+     *
+     * Recovery contract: a malformed message or a failed parse never aborts the batch —
+     * it is counted in [SyncReport.failed] and processing continues.
      *
      * Deduping:
      * 1. Only processes SMS newer than the last successful sync timestamp.
      * 2. Skips drafts whose (note + amount + date) already exists within ±1 day.
      */
-    suspend fun syncLastMonths(months: Int = 6): Int = withContext(Dispatchers.IO) {
+    suspend fun syncLastMonths(months: Int = 6): SyncReport = withContext(Dispatchers.IO) {
+        repository.seedCategoryRulesIfNeeded()
+
         val now = System.currentTimeMillis()
         val cutoff = now - months * 30L * 24L * 60L * 60L * 1000L
-
         val lastSync = context.smsSyncDataStore.data
             .map { prefs -> prefs[lastSyncKey] ?: 0L }
             .first()
-
-        // Only look at messages newer than both cutoff and last sync
         val effectiveStart = maxOf(cutoff, lastSync)
 
-        val uri = Telephony.Sms.Inbox.CONTENT_URI
-        val projection = arrayOf(
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE
-        )
-        val selection = "${Telephony.Sms.DATE} >= ?"
-        val selectionArgs = arrayOf(effectiveStart.toString())
-        val sortOrder = "${Telephony.Sms.DATE} ASC"
+        var skipped = 0
+        var failed = 0
+        val batch = mutableListOf<ExpenseEntity>()
+        val importedDates = mutableListOf<Long>()
+        val dayMillis = 24L * 60L * 60L * 1000L
 
-        val imported = mutableListOf<Long>() // track SMS dates for last-sync update
+        suspend fun flush() {
+            if (batch.isNotEmpty()) {
+                expenseDao.insertAll(batch.toList())
+                batch.clear()
+            }
+        }
 
-        context.contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)?.use { cursor ->
+        context.contentResolver.query(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
+            "${Telephony.Sms.DATE} >= ?",
+            arrayOf(effectiveStart.toString()),
+            "${Telephony.Sms.DATE} ASC"
+        )?.use { cursor ->
             val idxAddress = cursor.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
             val idxBody = cursor.getColumnIndexOrThrow(Telephony.Sms.BODY)
             val idxDate = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
 
             while (cursor.moveToNext()) {
-                val address = cursor.getString(idxAddress)
-                val body = cursor.getString(idxBody)
-                val date = cursor.getLong(idxDate)
+                try {
+                    val address = cursor.getString(idxAddress)
+                    val body = cursor.getString(idxBody) ?: continue
+                    val date = cursor.getLong(idxDate)
 
-                val parsed = BankParser.parse(address, body) ?: continue
-                if (parsed.direction != com.insightsforgelabs.kharchai.ingest.parser.Direction.DEBIT) continue
+                    val parsed = BankParser.parse(address, body) ?: run { skipped++; continue }
+                    if (parsed.direction != Direction.DEBIT) { skipped++; continue }
 
-                val note = "${parsed.bank}: ${parsed.merchant}"
-                val dayMillis = 24L * 60L * 60L * 1000L
+                    val note = buildString {
+                        append("${parsed.bank}: ${parsed.merchant}")
+                        parsed.accountHint?.let { append(" · A/c $it") }
+                    }
 
-                // Dedupe against existing expenses (live SMS or prior sync)
-                val exists = expenseDao.existsByNoteAmountDateRange(
-                    note = note,
-                    amountPaise = parsed.amountPaise,
-                    start = date - dayMillis,
-                    end = date + dayMillis
-                )
-                if (exists) continue
+                    val exists = expenseDao.existsByNoteAmountDateRange(
+                        note = note,
+                        amountPaise = parsed.amountPaise,
+                        start = date - dayMillis,
+                        end = date + dayMillis
+                    )
+                    if (exists) { skipped++; continue }
 
-                val draft = ExpenseEntity(
-                    amountPaise = parsed.amountPaise,
-                    category = "Uncategorized",
-                    note = note,
-                    source = "sms",
-                    occurredAt = date,
-                    profileId = 1L,
-                    isDraft = true
-                )
-                expenseDao.insert(draft)
-                imported.add(date)
+                    batch.add(
+                        ExpenseEntity(
+                            amountPaise = parsed.amountPaise,
+                            category = repository.categorize(note, parsed.merchant),
+                            note = note,
+                            source = "sms",
+                            occurredAt = date,
+                            profileId = 1L,
+                            isDraft = true
+                        )
+                    )
+                    importedDates.add(date)
+                    if (batch.size >= 100) flush()
+                } catch (_: Throwable) {
+                    failed++ // per-message isolation: batch continues
+                }
             }
         }
+        flush()
 
-        if (imported.isNotEmpty()) {
-            val newest = imported.max()
+        if (importedDates.isNotEmpty()) {
             context.smsSyncDataStore.edit { prefs ->
-                prefs[lastSyncKey] = newest
+                prefs[lastSyncKey] = importedDates.max()
             }
         }
 
-        imported.size
+        SyncReport(imported = importedDates.size, skipped = skipped, failed = failed)
     }
 }

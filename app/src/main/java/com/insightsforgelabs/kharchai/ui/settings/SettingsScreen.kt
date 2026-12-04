@@ -45,6 +45,7 @@ fun SettingsScreen(
     onLanguageChange: (code: String) -> Unit,
     onExportCsv: () -> Unit,
     onCheckUpdates: () -> Unit,
+    onRecategorize: () -> Unit,
     onSyncSmsHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -113,6 +114,16 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(strings.exportCsv)
+                    }
+                }
+            }
+            item {
+                SettingsCard(title = strings.recategorizeTitle) {
+                    OutlinedButton(
+                        onClick = onRecategorize,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.recategorizeTitle)
                     }
                 }
             }

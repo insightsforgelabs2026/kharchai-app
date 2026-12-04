@@ -266,10 +266,15 @@ class ExpenseRepository(
     override fun onParsedTxn(txn: ParsedTxn) {
         if (txn.direction != com.insightsforgelabs.kharchai.ingest.parser.Direction.DEBIT) return
         ingestScope.launch(Dispatchers.IO) {
+            seedCategoryRulesIfNeeded()
+            val note = buildString {
+                append("${txn.bank}: ${txn.merchant}")
+                txn.accountHint?.let { append(" · A/c $it") }
+            }
             val draft = ExpenseEntity(
                 amountPaise = txn.amountPaise,
-                category = "Uncategorized",
-                note = "${txn.bank}: ${txn.merchant}",
+                category = categorize(note, txn.merchant),
+                note = note,
                 source = txn.source,
                 occurredAt = System.currentTimeMillis(),
                 profileId = 1, // default profile TODO: allow profile selection
@@ -277,6 +282,40 @@ class ExpenseRepository(
             )
             expenseDao.insert(draft)
         }
+    }
+
+    // ---------- Categorization (single source of truth: category_rules table, seeded from MerchantCategories) ----------
+
+    private var rulesSeeded = false
+
+    suspend fun seedCategoryRulesIfNeeded() {
+        if (rulesSeeded) return
+        val existing = categoryRuleDao.observeAll().first()
+        if (existing.isEmpty()) {
+            categoryRuleDao.insertAll(com.insightsforgelabs.kharchai.data.rules.MerchantCategories.DEFAULT_CATEGORY_RULES)
+        }
+        rulesSeeded = true
+    }
+
+    /** Longest matching keyword wins. Fallback: "Uncategorized". */
+    suspend fun categorize(note: String, merchant: String): String {
+        val haystack = "$note ${merchant.lowercase()}"
+        val matches = categoryRuleDao.findAllMatches(haystack.lowercase())
+        return matches.maxByOrNull { it.merchantKeyword.length }?.category ?: "Uncategorized"
+    }
+
+    /** Re-applies rules to existing Uncategorized expenses. Returns how many were updated. */
+    suspend fun recategorizeAll(): Int = withContext(Dispatchers.IO) {
+        seedCategoryRulesIfNeeded()
+        var updated = 0
+        for (expense in expenseDao.getUncategorized()) {
+            val category = categorize(expense.note, expense.note)
+            if (category != "Uncategorized") {
+                expenseDao.updateCategory(expense.id, category)
+                updated++
+            }
+        }
+        updated
     }
 }
 

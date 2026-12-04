@@ -85,7 +85,8 @@ class MainActivity : ComponentActivity() {
     private val activationManager by lazy { ActivationManager(applicationContext) }
     private val themeManager by lazy { ThemeManager(applicationContext) }
     private val updateChecker = UpdateChecker()
-    private val smsHistorySync by lazy { SmsHistorySync(applicationContext, db.expenseDao()) }
+    private val smsHistorySync by lazy { SmsHistorySync(applicationContext, db.expenseDao(), repository) }
+    private val modelManager by lazy { com.insightsforgelabs.kharchai.data.ai.ModelManager(applicationContext) }
 
     private val _languageCode = MutableStateFlow("en")
     private val languageCode: StateFlow<String> = _languageCode
@@ -186,6 +187,7 @@ class MainActivity : ComponentActivity() {
                             activationManager = activationManager,
                             updateChecker = updateChecker,
                             repository = repository,
+                            modelManager = modelManager,
                             summaryFlow = summary,
                             draftsFlow = drafts,
                             expensesFlow = expenses,
@@ -208,9 +210,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun runSmsSync(strings: AppStrings) {
-        val count = smsHistorySync.syncLastMonths(months = 6)
-        val msg = if (count > 0) {
-            String.format(strings.syncHistoryDone, count)
+        val report = smsHistorySync.syncLastMonths(months = 6)
+        val msg = if (report.imported > 0) {
+            String.format(strings.syncHistoryDone, report.imported)
         } else {
             strings.syncHistoryNone
         }
@@ -249,6 +251,7 @@ fun KharchAINavHost(
     activationManager: ActivationManager,
     updateChecker: UpdateChecker,
     repository: ExpenseRepository,
+    modelManager: com.insightsforgelabs.kharchai.data.ai.ModelManager,
     summaryFlow: StateFlow<Summary?>,
     draftsFlow: StateFlow<List<ExpenseEntity>>,
     expensesFlow: StateFlow<List<ExpenseEntity>>,
@@ -377,6 +380,7 @@ fun KharchAINavHost(
         composable(Screen.Ai.route) {
             AiScreen(
                 strings = strings,
+                modelManager = modelManager,
                 onBack = { navController.popBackStack() }
             )
         }
@@ -400,7 +404,13 @@ fun KharchAINavHost(
                         }
                     }
                 },
-                onSyncSmsHistory = onSyncSmsHistory
+                onSyncSmsHistory = onSyncSmsHistory,
+                onRecategorize = {
+                    scope.launch {
+                        val n = repository.recategorizeAll()
+                        showToast(String.format(strings.recategorizeDone, n))
+                    }
+                }
             )
         }
     }
