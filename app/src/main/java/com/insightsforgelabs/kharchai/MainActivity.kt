@@ -289,6 +289,26 @@ fun KharchAINavHost(
     val expenses by expensesFlow.collectAsState()
     var activationInvalid by remember { mutableStateOf(false) }
 
+    // Plain briefing: local rules instantly, Kimi backend refreshes when online
+    var briefing by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(summary) {
+        scope.launch {
+            val local = repository.buildLocalBriefing()
+            briefing = local
+            try {
+                val ctx = repository.buildAiContextJson()
+                val remote = com.insightsforgelabs.kharchai.data.remote.ApiClient()
+                    .briefing(LogReporter.deviceId(), BuildConfig.VERSION_NAME, ctx)
+                if (remote != null && remote.isNotEmpty()) {
+                    briefing = remote
+                    LogReporter.log("info", "briefing_remote", "points=${remote.size}")
+                } else {
+                    LogReporter.log("warn", "briefing_local", "points=${local.size}")
+                }
+            } catch (_: Exception) { /* offline — keep local briefing */ }
+        }
+    }
+
     val startDestination = if (isActivated) Screen.Home.route else Screen.Onboarding.route
 
     NavHost(navController = navController, startDestination = startDestination) {
@@ -344,7 +364,7 @@ fun KharchAINavHost(
             HomeScreen(
                 strings = strings,
                 summary = summary,
-                expenses = expenses,
+                briefingPoints = briefing,
                 onAddExpense = { navController.navigate(Screen.AddExpense.route) },
                 onNavigateToDrafts = { navController.navigate(Screen.Drafts.route) },
                 onNavigateToHistory = { navController.navigate(Screen.History.route) },

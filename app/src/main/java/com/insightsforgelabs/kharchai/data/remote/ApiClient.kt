@@ -60,6 +60,26 @@ class ApiClient {
             } catch (_: Exception) { null }
         }
 
+    /** Plain briefing bullets from backend. Returns null when unavailable — caller uses local fallback. */
+    suspend fun briefing(deviceId: String, appVersion: String, contextJson: JSONObject): List<String>? =
+        withContext(Dispatchers.IO) {
+            try {
+                val body = JSONObject()
+                    .put("deviceId", deviceId)
+                    .put("appVersion", appVersion)
+                    .put("context", contextJson)
+                    .toString().toRequestBody(json)
+                val request = Request.Builder().url("$BASE_URL/api/ai/briefing").post(body).build()
+                client.newCall(request).execute().use { resp ->
+                    val text = resp.body?.string() ?: return@use null
+                    val obj = JSONObject(text)
+                    if (!obj.optBoolean("ok")) return@use null
+                    val arr = obj.optJSONArray("points") ?: return@use null
+                    (0 until arr.length()).map { arr.getString(it) }.filter { it.isNotBlank() }
+                }
+            } catch (_: Exception) { null }
+        }
+
     companion object {
         const val BASE_URL = "https://kharchai-api-production.up.railway.app"
     }

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
@@ -31,19 +30,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
-import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
 import com.insightsforgelabs.kharchai.data.repo.Summary
 import java.text.NumberFormat
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
+/**
+ * Home = plain briefing. The deterministic engine + Kimi condense spending into a few
+ * points ("where money is going, what to do"). Details live on the back screens
+ * (History, Insights) — Home stays a briefing, not a dashboard.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     strings: AppStrings,
     summary: Summary?,
-    expenses: List<ExpenseEntity>,
+    briefingPoints: List<String>,
     onAddExpense: () -> Unit,
     onNavigateToDrafts: () -> Unit,
     onNavigateToHistory: () -> Unit,
@@ -77,6 +78,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Compact total — context for the briefing, not the star of the screen
             item {
                 MonthTotalCard(
                     strings = strings,
@@ -85,93 +87,57 @@ fun HomeScreen(
                 )
             }
 
+            // The briefing — plain points, one insight + one action each
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            text = strings.briefingTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        briefingPoints.forEach { point ->
+                            Text(
+                                text = "• $point",
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Navigation to details — back screens for users who want more
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = onNavigateToDrafts,
-                        modifier = Modifier.weight(1f)
-                    ) {
+                    OutlinedButton(onClick = onNavigateToDrafts, modifier = Modifier.weight(1f)) {
                         Text(strings.drafts)
                     }
-                    OutlinedButton(
-                        onClick = onNavigateToHistory,
-                        modifier = Modifier.weight(1f)
-                    ) {
+                    OutlinedButton(onClick = onNavigateToHistory, modifier = Modifier.weight(1f)) {
                         Text(strings.historyTitle)
                     }
                 }
             }
-
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = onNavigateToInsights,
-                        modifier = Modifier.weight(1f)
-                    ) {
+                    OutlinedButton(onClick = onNavigateToInsights, modifier = Modifier.weight(1f)) {
                         Text(strings.insights)
                     }
-                    OutlinedButton(
-                        onClick = onNavigateToAi,
-                        modifier = Modifier.weight(1f)
-                    ) {
+                    OutlinedButton(onClick = onNavigateToAi, modifier = Modifier.weight(1f)) {
                         Text(strings.askAi)
                     }
-                }
-            }
-
-            // Recent activity — latest expenses with notes, so manual adds are visible on Home
-            val recent = expenses.filter { !it.isDraft }.take(5)
-            if (recent.isNotEmpty()) {
-                item {
-                    Text(
-                        text = strings.recentTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-                items(recent) { expense ->
-                    RecentExpenseRow(expense = expense)
-                }
-            }
-
-            if (summary?.unusualAlerts?.isNotEmpty() == true) {
-                items(summary.unusualAlerts) { alert ->
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        )
-                    ) {
-                        Text(
-                            text = "${strings.unusualAlert}: $alert",
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    }
-                }
-            }
-
-            if (summary?.byCategory?.isNotEmpty() == true) {
-                item {
-                    Text(
-                        text = strings.categoryLabel,
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-                items(summary.byCategory.toList()) { (category, amount) ->
-                    CategoryRow(category = category, amountPaise = amount)
-                }
-            }
-
-            if (summary?.forecastNextMonthPaise != null && summary.forecastNextMonthPaise > 0) {
-                item {
-                    ForecastCard(strings = strings, forecastPaise = summary.forecastNextMonthPaise)
                 }
             }
 
@@ -180,52 +146,15 @@ fun HomeScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(32.dp),
+                            .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(
-                            text = strings.noExpenses,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
                         OutlinedButton(onClick = onSyncSmsHistory) {
                             Text(strings.syncHistoryTitle)
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun RecentExpenseRow(expense: ExpenseEntity) {
-    val dateFormat = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = expense.note.ifBlank { expense.category },
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    text = "${expense.category} · ${dateFormat.format(Date(expense.occurredAt))}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(
-                text = formatRupees(expense.amountPaise),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold
-            )
         }
     }
 }
@@ -238,7 +167,7 @@ private fun MonthTotalCard(strings: AppStrings, totalPaise: Long, incomePaise: L
             containerColor = MaterialTheme.colorScheme.primaryContainer
         )
     ) {
-        Column(modifier = Modifier.padding(20.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = strings.monthTotal,
                 style = MaterialTheme.typography.bodyMedium,
@@ -247,63 +176,17 @@ private fun MonthTotalCard(strings: AppStrings, totalPaise: Long, incomePaise: L
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = formatRupees(totalPaise),
-                style = MaterialTheme.typography.displayLarge,
+                style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
             if (incomePaise > 0) {
-                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "${strings.incomeThisMonth}: ${formatRupees(incomePaise)}",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun CategoryRow(category: String, amountPaise: Long) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = category,
-            style = MaterialTheme.typography.bodyLarge
-        )
-        Text(
-            text = formatRupees(amountPaise),
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
-private fun ForecastCard(strings: AppStrings, forecastPaise: Long) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer
-        )
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = strings.forecast,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = formatRupees(forecastPaise),
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
-            )
         }
     }
 }

@@ -427,6 +427,31 @@ class ExpenseRepository(
             .put("suggestions", org.json.JSONArray(
                 summary.suggestions.take(3).map { it.title }))
     }
+/**
+     * Local plain-English briefing (offline fallback when the Kimi backend is unreachable).
+     * Same contract as the backend: a few short points — where money is going, what to do.
+     */
+    suspend fun buildLocalBriefing(): List<String> = withContext(Dispatchers.IO) {
+        val all = expenseDao.exportAll().filter { !it.isDraft }
+        val summary = computeSummary(all)
+        val fmt = { paise: Long -> "₹" + java.text.NumberFormat.getInstance(java.util.Locale("en", "IN"))
+            .format(paise / 100.0) }
+        val points = mutableListOf<String>()
+        summary.byCategory.entries.take(2).forEach { (cat, amt) ->
+            points.add("Your biggest spend is $cat at ${fmt(amt)} this month.")
+        }
+        summary.suggestions.take(2).forEach { s ->
+            points.add(s.title + ". " + s.description)
+        }
+        if (summary.forecastNextMonthPaise > 0) {
+            points.add("On current pace you'll spend about ${fmt(summary.forecastNextMonthPaise)} next month.")
+        }
+        if (summary.totalThisMonthPaise == 0L) {
+            points.clear()
+            points.add("No expenses yet — add one or sync your SMS history to get your briefing.")
+        }
+        points.take(4)
+    }
 }
 
 data class Summary(
