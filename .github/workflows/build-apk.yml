@@ -44,13 +44,15 @@ jobs:
 
       - name: Publish APK to website repo
         run: |
+          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "Publishing kharchai-$VER.apk"
           git clone --depth 1 "https://x-access-token:${GH_PUSH_TOKEN}@github.com/insightsforgelabs2026/kharchai-site.git" site
-          cp app/build/outputs/apk/release/app-release.apk site/apk/kharchai-v0.1.0-friends.apk
+          cp app/build/outputs/apk/release/app-release.apk "site/apk/kharchai-$VER.apk"
           cd site
           git config user.email "hello@insightsforgelabs.com"
           git config user.name "KharchAI CI"
-          git add apk/kharchai-v0.1.0-friends.apk
-          git commit -m "APK v0.1.0-friends build ${{ github.run_number }}" || echo "no changes"
+          git add "apk/kharchai-$VER.apk"
+          git commit -m "APK $VER build ${{ github.run_number }}" || echo "no changes"
           git push
         env:
           GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}
