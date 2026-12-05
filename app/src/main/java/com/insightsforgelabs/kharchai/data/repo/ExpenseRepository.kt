@@ -415,6 +415,21 @@ class ExpenseRepository(
     }
 }
 
+
+    /** Anonymized aggregates for the backend AI — no notes, no SMS text, only totals. */
+    suspend fun buildAiContextJson(): org.json.JSONObject = withContext(Dispatchers.IO) {
+        val all = expenseDao.exportAll().filter { !it.isDraft }
+        val summary = computeSummary(all)
+        org.json.JSONObject()
+            .put("this_month_total_rupees", summary.totalThisMonthPaise / 100.0)
+            .put("this_month_income_rupees", summary.incomeThisMonthPaise / 100.0)
+            .put("next_month_forecast_rupees", summary.forecastNextMonthPaise / 100.0)
+            .put("top_categories_rupees", org.json.JSONObject(
+                summary.byCategory.entries.take(8).associate { it.key to (it.value / 100.0) }))
+            .put("suggestions", org.json.JSONArray(
+                summary.suggestions.take(3).map { it.title }))
+    }
+
 data class Summary(
     val totalThisMonthPaise: Long,
     val byCategory: Map<String, Long>,

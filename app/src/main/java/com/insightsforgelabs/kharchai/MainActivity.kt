@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
     private val startupError: StateFlow<String?> = _startupError
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        LogReporter.install(applicationContext)
         super.onCreate(savedInstanceState)
 
         // Register the ingest sink so SMS / notification parsing lands in the DB.
@@ -219,13 +220,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun runSmsSync(strings: AppStrings) {
-        val report = smsHistorySync.syncLastMonths(months = 6)
-        val msg = if (report.imported > 0) {
-            String.format(strings.syncHistoryDone, report.imported)
-        } else {
-            strings.syncHistoryNone
+        try {
+            val report = smsHistorySync.syncLastMonths(months = 6)
+            LogReporter.log("info", "sms_sync", "imported=${report.imported} skipped=${report.skipped} failed=${report.failed}")
+            val msg = if (report.imported > 0) {
+                String.format(strings.syncHistoryDone, report.imported)
+            } else {
+                strings.syncHistoryNone
+            }
+            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+        } catch (t: Throwable) {
+            LogReporter.log("error", "sms_sync_failed", "${t.javaClass.simpleName}: ${t.message}")
+            Toast.makeText(this@MainActivity, "Sync failed", Toast.LENGTH_SHORT).show()
         }
-        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
     }
 
     private fun shareCsv() {
@@ -404,7 +411,19 @@ fun KharchAINavHost(
                 strings = strings,
                 modelManager = modelManager,
                 onBack = { navController.popBackStack() },
-                onAsk = { q -> repository.answerQuestion(q) }
+                onAsk = { q ->
+                    // Backend Kimi AI first (connected app); deterministic local rules as offline fallback
+                    val ctx = repository.buildAiContextJson()
+                    val remote = com.insightsforgelabs.kharchai.data.remote.ApiClient()
+                        .chat(LogReporter.deviceId(), BuildConfig.VERSION_NAME, q, ctx)
+                    if (remote != null) {
+                        LogReporter.log("info", "ai_answer_remote", q.take(80))
+                        remote
+                    } else {
+                        LogReporter.log("warn", "ai_fallback_local", q.take(80))
+                        repository.answerQuestion(q)
+                    }
+                }
             )
         }
         composable(Screen.Settings.route) {
@@ -431,6 +450,7 @@ fun KharchAINavHost(
                 onRecategorize = {
                     scope.launch {
                         val n = repository.recategorizeAll()
+                        LogReporter.log("info", "recategorize", "updated=$n")
                         showToast(String.format(strings.recategorizeDone, n))
                     }
                 }

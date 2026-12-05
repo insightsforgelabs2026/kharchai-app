@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -63,10 +65,71 @@ fun AiScreen(
             modifier = modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // 1) Ask card — always available. Backend Kimi AI answers online;
+            //    deterministic local rules answer when offline. No download needed.
+            if (onAsk != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            text = strings.aiCloudTitle,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = strings.aiCloudDesc,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        var question by remember { mutableStateOf("") }
+                        var answer by remember { mutableStateOf<String?>(null) }
+                        var asking by remember { mutableStateOf(false) }
+                        androidx.compose.material3.OutlinedTextField(
+                            value = question,
+                            onValueChange = { question = it },
+                            label = { Text(strings.aiAskHint) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    asking = true
+                                    answer = try { onAsk(question) } catch (t: Throwable) {
+                                        "Sorry, couldn't answer that."
+                                    }
+                                    asking = false
+                                }
+                            },
+                            enabled = question.isNotBlank() && !asking,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (asking) "…" else strings.aiAskButton)
+                        }
+                        answer?.let {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2) Optional offline pack — for users who want fully on-device AI.
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -75,8 +138,8 @@ fun AiScreen(
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Text(
-                        text = strings.aiDescription,
-                        style = MaterialTheme.typography.bodyLarge
+                        text = strings.aiOfflinePackTitle,
+                        style = MaterialTheme.typography.titleMedium
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -88,7 +151,7 @@ fun AiScreen(
 
                     when (val s = status) {
                         is ModelManager.ModelStatus.NotDownloaded -> {
-                            Button(
+                            OutlinedButton(
                                 onClick = { scope.launch { modelManager.download() } },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -123,49 +186,6 @@ fun AiScreen(
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = strings.aiReadyDesc,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (onAsk != null) {
-                                Spacer(modifier = Modifier.height(16.dp))
-                                var question by remember { mutableStateOf("") }
-                                var answer by remember { mutableStateOf<String?>(null) }
-                                var asking by remember { mutableStateOf(false) }
-                                androidx.compose.material3.OutlinedTextField(
-                                    value = question,
-                                    onValueChange = { question = it },
-                                    label = { Text(strings.aiAskHint) },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            asking = true
-                                            answer = try { onAsk(question) } catch (t: Throwable) {
-                                                "Sorry, couldn't answer that."
-                                            }
-                                            asking = false
-                                        }
-                                    },
-                                    enabled = question.isNotBlank() && !asking,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(if (asking) "…" else strings.aiAskButton)
-                                }
-                                answer?.let {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Text(
-                                        text = it,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
                             Spacer(modifier = Modifier.height(12.dp))
                             OutlinedButton(
                                 onClick = { scope.launch { modelManager.delete() } },
@@ -181,7 +201,7 @@ fun AiScreen(
                                 color = MaterialTheme.colorScheme.error
                             )
                             Spacer(modifier = Modifier.height(12.dp))
-                            Button(
+                            OutlinedButton(
                                 onClick = { scope.launch { modelManager.download() } },
                                 modifier = Modifier.fillMaxWidth()
                             ) {

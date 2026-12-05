@@ -69,6 +69,10 @@ interface AppStrings {
     val aiComingSoon: String get() = "Coming in a beta update"
     val aiDescription: String get() = "Download the local AI model once (~400-500 MB) and ask questions about your money in plain language. Fully offline after download."
     val aiDownloadButton: String get() = "Download Local AI model"
+    val aiCloudTitle: String get() = "Ask AI (Kimi)"
+    val aiCloudDesc: String get() = "Ask questions about your money in plain language. Works online via Kimi; when offline, built-in rules answer basic questions. Only anonymous totals are sent, never transaction details."
+    val aiOfflinePackTitle: String get() = "Optional: offline AI pack"
+
     val aiDownloadSize: String get() = "One-time download, ~400-500 MB. Best on Wi-Fi."
     val aiTitle: String get() = "Ask AI about your money"
     val amountLabel: String get() = "Amount"
