@@ -52,6 +52,7 @@ import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
 import com.insightsforgelabs.kharchai.data.repo.Summary
 import com.insightsforgelabs.kharchai.domain.ActivationManager
 import com.insightsforgelabs.kharchai.domain.LogReporter
+import com.insightsforgelabs.kharchai.domain.UpdateDownloader
 import com.insightsforgelabs.kharchai.domain.UpdateNotifier
 import com.insightsforgelabs.kharchai.domain.ThemeManager
 import com.insightsforgelabs.kharchai.domain.UpdateChecker
@@ -108,6 +109,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         LogReporter.install(applicationContext)
+        handleUpdateIntent(intent)
         super.onCreate(savedInstanceState)
 
         // Register the ingest sink so SMS / notification parsing lands in the DB.
@@ -262,6 +264,20 @@ class MainActivity : ComponentActivity() {
             LogReporter.log("error", "sms_sync_failed", "${t.javaClass.simpleName}: ${t.message}")
             Toast.makeText(this@MainActivity, "Sync failed", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun handleUpdateIntent(intent: android.content.Intent?) {
+        val url = intent?.getStringExtra(UpdateNotifier.EXTRA_DOWNLOAD_URL) ?: return
+        val version = intent.getStringExtra(UpdateNotifier.EXTRA_DOWNLOAD_VERSION) ?: "update"
+        intent.removeExtra(UpdateNotifier.EXTRA_DOWNLOAD_URL)
+        LogReporter.log("info", "update_tap", version)
+        UpdateDownloader.start(applicationContext, url, version)
+        Toast.makeText(this, "Downloading update in background…", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleUpdateIntent(intent)
     }
 
     private fun shareCsv() {
