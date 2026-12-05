@@ -224,6 +224,7 @@ private fun LeakCard(strings: AppStrings, summary: Summary) {
 
 @Composable
 private fun ForecastCard(strings: AppStrings, forecastPaise: Long) {
+    val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
