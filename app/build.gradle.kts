@@ -13,8 +13,8 @@ android {
         applicationId = "com.insightsforgelabs.kharchai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.1.9-friends"
+        versionCode = 11
+        versionName = "0.1.10-friends"
     }
 
     signingConfigs {

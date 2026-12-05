@@ -137,6 +137,15 @@ class MainActivity : ComponentActivity() {
                 _startupError.value = t.stackTraceToString()
             }
         }
+        // Seed category rules OUTSIDE Room callbacks — seeding inside onCreate
+        // deadlock-hangs the first DB access on fresh installs.
+        lifecycleScope.launch {
+            try {
+                repository.seedCategoryRulesIfNeeded()
+            } catch (t: Throwable) {
+                _startupError.value = t.stackTraceToString()
+            }
+        }
 
         setContent {
             val lang by languageCode.collectAsState()
@@ -280,15 +289,26 @@ fun KharchAINavHost(
                 strings = strings,
                 onContinue = { name, pin ->
                     scope.launch {
-                        repository // ensure default profile exists with the chosen name
-                        kotlinx.coroutines.withContext(Dispatchers.IO) {
-                            val dao = KharchaiDatabase.getInstance(navController.context.applicationContext).profileDao()
-                            if (dao.getById(MainActivity.DEFAULT_PROFILE_ID) == null) {
-                                dao.insert(ProfileEntity(name = name.ifBlank { "Personal" }, pin = pin?.ifBlank { null }))
+                        try {
+                            repository // ensure default profile exists with the chosen name
+                            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                val dao = KharchaiDatabase.getInstance(navController.context.applicationContext).profileDao()
+                                if (dao.getById(MainActivity.DEFAULT_PROFILE_ID) == null) {
+                                    dao.insert(ProfileEntity(name = name.ifBlank { "Personal" }, pin = pin?.ifBlank { null }))
+                                }
                             }
-                        }
-                        navController.navigate(Screen.Activation.route) {
-                            popUpTo(Screen.Onboarding.route) { inclusive = true }
+                            navController.navigate(Screen.Activation.route) {
+                                popUpTo(Screen.Onboarding.route) { inclusive = true }
+                            }
+                        } catch (t: Throwable) {
+                            // Surface the failure instead of a silent stuck button
+                            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                                android.widget.Toast.makeText(
+                                    navController.context,
+                                    "Setup error: ${t.message}",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
                         }
                     }
                 }
