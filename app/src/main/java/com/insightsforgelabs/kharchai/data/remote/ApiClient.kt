@@ -80,6 +80,17 @@ class ApiClient {
             } catch (_: Exception) { null }
         }
 
+    /** Fetch server-driven category rules (team can tune without shipping an APK). */
+    suspend fun fetchRules(): JSONObject? = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder().url("$BASE_URL/api/rules").get().build()
+            client.newCall(request).execute().use { resp ->
+                val text = resp.body?.string() ?: return@use null
+                JSONObject(text)
+            }
+        } catch (_: Exception) { null }
+    }
+
     companion object {
         const val BASE_URL = "https://kharchai-api-production.up.railway.app"
     }

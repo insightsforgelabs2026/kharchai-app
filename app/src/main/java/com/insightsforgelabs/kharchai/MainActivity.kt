@@ -39,6 +39,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.insightsforgelabs.kharchai.data.db.KharchaiDatabase
@@ -144,6 +145,15 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 repository.seedCategoryRulesIfNeeded()
+                // Server-driven rules: team tunes categorization in the backend,
+                // devices pick it up here on every start — no APK update needed.
+                val applied = repository.syncServerRules(
+                    java.io.File(applicationContext.filesDir, "rules_version.txt"))
+                if (applied > 0) {
+                    LogReporter.log("info", "rules_sync", "applied=$applied")
+                } else if (applied < 0) {
+                    LogReporter.log("warn", "rules_sync_failed", "server unreachable")
+                }
             } catch (t: Throwable) {
                 _startupError.value = t.stackTraceToString()
             }
@@ -310,6 +320,15 @@ fun KharchAINavHost(
     }
 
     val startDestination = if (isActivated) Screen.Home.route else Screen.Onboarding.route
+
+    // Screen-view + usage analytics: every route change is logged server-side
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    LaunchedEffect(navBackStackEntry) {
+        navBackStackEntry?.destination?.route?.let { route ->
+            LogReporter.log("info", "screen_view", route)
+        }
+    }
+
 
     NavHost(navController = navController, startDestination = startDestination) {
         composable(Screen.Onboarding.route) {

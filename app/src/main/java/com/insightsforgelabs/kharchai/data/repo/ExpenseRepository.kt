@@ -452,6 +452,36 @@ class ExpenseRepository(
         }
         points.take(4)
     }
+
+    /**
+     * Server-driven rules sync: team tunes categorization in the backend rules file,
+     * every device picks it up on next app start — no APK update needed.
+     * Returns number of rules applied, or -1 when the server was unreachable.
+     */
+    suspend fun syncServerRules(versionFile: java.io.File): Int = withContext(Dispatchers.IO) {
+        try {
+            val api = com.insightsforgelabs.kharchai.data.remote.ApiClient()
+            val obj = api.fetchRules() ?: return@withContext -1
+            val version = obj.optInt("version", 0)
+            val localVersion = if (versionFile.exists()) versionFile.readText().trim().toIntOrNull() ?: 0 else 0
+            if (version <= localVersion) return@withContext 0
+            val arr = obj.optJSONArray("rules") ?: return@withContext -1
+            val entities = (0 until arr.length()).map { i ->
+                val r = arr.getJSONObject(i)
+                com.insightsforgelabs.kharchai.data.model.CategoryRuleEntity(
+                    merchantKeyword = r.getString("keyword"),
+                    category = r.getString("category")
+                )
+            }
+            categoryRuleDao.insertAll(entities)
+            versionFile.parentFile?.mkdirs()
+            versionFile.writeText(version.toString())
+            entities.size
+        } catch (t: Throwable) {
+            -1
+        }
+    }
+
 }
 
 data class Summary(
