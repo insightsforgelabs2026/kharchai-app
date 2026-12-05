@@ -31,8 +31,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
+import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
 import com.insightsforgelabs.kharchai.data.repo.Summary
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,10 +43,12 @@ import java.util.Locale
 fun HomeScreen(
     strings: AppStrings,
     summary: Summary?,
+    expenses: List<ExpenseEntity>,
     onAddExpense: () -> Unit,
     onNavigateToDrafts: () -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToInsights: () -> Unit,
+    onNavigateToAi: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onSyncSmsHistory: () -> Unit,
     modifier: Modifier = Modifier
@@ -97,6 +102,41 @@ fun HomeScreen(
                     ) {
                         Text(strings.historyTitle)
                     }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onNavigateToInsights,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.insights)
+                    }
+                    OutlinedButton(
+                        onClick = onNavigateToAi,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.askAi)
+                    }
+                }
+            }
+
+            // Recent activity — latest expenses with notes, so manual adds are visible on Home
+            val recent = expenses.filter { !it.isDraft }.take(5)
+            if (recent.isNotEmpty()) {
+                item {
+                    Text(
+                        text = strings.recentTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+                items(recent) { expense ->
+                    RecentExpenseRow(expense = expense)
                 }
             }
 
@@ -155,6 +195,37 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RecentExpenseRow(expense: ExpenseEntity) {
+    val dateFormat = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = expense.note.ifBlank { expense.category },
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    text = "${expense.category} · ${dateFormat.format(Date(expense.occurredAt))}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = formatRupees(expense.amountPaise),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

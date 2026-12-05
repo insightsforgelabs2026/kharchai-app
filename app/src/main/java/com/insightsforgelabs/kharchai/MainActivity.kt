@@ -336,10 +336,12 @@ fun KharchAINavHost(
             HomeScreen(
                 strings = strings,
                 summary = summary,
+                expenses = expenses,
                 onAddExpense = { navController.navigate(Screen.AddExpense.route) },
                 onNavigateToDrafts = { navController.navigate(Screen.Drafts.route) },
                 onNavigateToHistory = { navController.navigate(Screen.History.route) },
                 onNavigateToInsights = { navController.navigate(Screen.Insights.route) },
+                onNavigateToAi = { navController.navigate(Screen.Ai.route) },
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
                 onSyncSmsHistory = onSyncSmsHistory
             )

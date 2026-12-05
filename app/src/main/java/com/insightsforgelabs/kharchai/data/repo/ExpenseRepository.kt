@@ -395,13 +395,18 @@ class ExpenseRepository(
         return matches.maxByOrNull { it.merchantKeyword.length }?.category ?: "Uncategorized"
     }
 
-    /** Re-applies rules to existing Uncategorized expenses. Returns how many were updated. */
+    /**
+     * Re-applies the current category rules to ALL expenses (Income rows are left alone).
+     * Updates any row whose category no longer matches the rules — including rows
+     * previously categorized by older, weaker rules. Returns how many were changed.
+     */
     suspend fun recategorizeAll(): Int = withContext(Dispatchers.IO) {
         seedCategoryRulesIfNeeded()
         var updated = 0
-        for (expense in expenseDao.getUncategorized()) {
+        for (expense in expenseDao.exportAll()) {
+            if (expense.category == "Income") continue
             val category = categorize(expense.note, expense.note)
-            if (category != "Uncategorized") {
+            if (category != "Uncategorized" && category != expense.category) {
                 expenseDao.updateCategory(expense.id, category)
                 updated++
             }

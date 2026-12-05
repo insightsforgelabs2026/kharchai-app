@@ -98,6 +98,7 @@ interface AppStrings {
     val suggestionsTitle: String get() = "Suggestions"
     val suggestionsAction: String get() = "What you can do"
     val historyTitle: String get() = "History"
+    val recentTitle: String get() = "Recent"
     val historyEmpty: String get() = "No expenses yet — add one or sync SMS history"
     val draftLabel: String get() = "Draft"
     val recategorizeTitle: String get() = "Recategorize expenses"
