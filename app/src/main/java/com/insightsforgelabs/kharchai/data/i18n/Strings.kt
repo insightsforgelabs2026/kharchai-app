@@ -116,7 +116,18 @@ interface AppStrings {
     val aiAskHint: String get() = "Ask about your money"
     val aiAskButton: String get() = "Ask"
     val incomeThisMonth: String get() = "Income this month"
+    val runwayLeft: String get() = "Runway left"
+    val leakTitle: String get() = "Where money went"
 
+    // New strings
+    val needsReviewFilter: String get() = "Needs review"
+    val saveAsRule: String get() = "Save as rule for this merchant"
+    val applyToSimilar: String get() = "Apply to similar past transactions"
+    val backupEncrypted: String get() = "Backup now (encrypted)"
+    val restoreBackup: String get() = "Restore backup"
+    val exportJson: String get() = "Export JSON"
+    val keepSyncRunning: String get() = "Keep sync running in background"
+    val smsNotGranted: String get() = "SMS access not granted — you can still add expenses manually or enable notification access"
 }
 
 object EnStrings : AppStrings {
@@ -183,6 +194,14 @@ object EnStrings : AppStrings {
     override val sourceSms = "SMS"
     override val sourceNotification = "Notification"
     override val sourceVoice = "Voice"
+    override val needsReviewFilter = "Needs review"
+    override val saveAsRule = "Save as rule for this merchant"
+    override val applyToSimilar = "Apply to similar past transactions"
+    override val backupEncrypted = "Backup now (encrypted)"
+    override val restoreBackup = "Restore backup"
+    override val exportJson = "Export JSON"
+    override val keepSyncRunning = "Keep sync running in background"
+    override val smsNotGranted = "SMS access not granted — you can still add expenses manually or enable notification access"
 }
 
 object HiStrings : AppStrings {
@@ -249,6 +268,14 @@ object HiStrings : AppStrings {
     override val sourceSms = "SMS"
     override val sourceNotification = "सूचना"
     override val sourceVoice = "आवाज"
+    override val needsReviewFilter = "समीक्षा आवश्यक"
+    override val saveAsRule = "इस विक्रेता के लिए नियम सहेजें"
+    override val applyToSimilar = "पिछले समान लेनदेन पर लागू करें"
+    override val backupEncrypted = "बैकअप करें (एन्क्रिप्टेड)"
+    override val restoreBackup = "बैकअप पुनर्स्थापित करें"
+    override val exportJson = "JSON निर्यात करें"
+    override val keepSyncRunning = "पृष्ठभूमि में सिंक चालू रखें"
+    override val smsNotGranted = "SMS अनुमति नहीं मिली — आप मैन्युअल रूप से खर्च जोड़ सकते हैं या सूचना पहुंच सक्षम कर सकते हैं"
 }
 
 object TaStrings : AppStrings {
@@ -315,6 +342,14 @@ object TaStrings : AppStrings {
     override val sourceSms = "SMS"
     override val sourceNotification = "அறிவிப்பு"
     override val sourceVoice = "குரல்"
+    override val needsReviewFilter = "மதிப்பாய்வு தேவை"
+    override val saveAsRule = "இந்த வணிகருக்கான விதியைச் சேமிக்கவும்"
+    override val applyToSimilar = "இதே போன்ற முந்தைய பரிவர்த்தனைகளுக்கு பொருந்தும்"
+    override val backupEncrypted = "காப்புப்பிரதி (குறியாக்கம்)"
+    override val restoreBackup = "காப்புப்பிரதியை மீட்டெடு"
+    override val exportJson = "JSON ஏற்றுமதி"
+    override val keepSyncRunning = "பின்னணியில் ஒத்திசைவை இயக்கு"
+    override val smsNotGranted = "SMS அணுகல் வழங்கப்படவில்லை — நீங்கள் கைமுறையாக செலவுகளைச் சேர்க்கலாம் அல்லது அறிவிப்பு அணுகலை இயக்கலாம்"
 }
 
 object TeStrings : AppStrings {
@@ -381,6 +416,14 @@ object TeStrings : AppStrings {
     override val sourceSms = "SMS"
     override val sourceNotification = "నోటిఫికేషన్"
     override val sourceVoice = "వాయిస్"
+    override val needsReviewFilter = "సమీక్ష అవసరం"
+    override val saveAsRule = "ఈ వ్యాపారి కోసం నియమాన్ని సేవ్ చేయండి"
+    override val applyToSimilar = "ఇదే విధమైన గత లావాదేవీలకు వర్తింపజేయండి"
+    override val backupEncrypted = "బ్యాకప్ (ఎన్క్రిప్టెడ్)"
+    override val restoreBackup = "బ్యాకప్ పునరుద్ధరించండి"
+    override val exportJson = "JSON ఎక్స్‌పోర్ట్ చేయండి"
+    override val keepSyncRunning = "నేపథ్యంలో సింక్ నడుపు"
+    override val smsNotGranted = "SMS యాక్సెస్ ఇవ్వలేదు — మీరు మాన్యువల్‌గా ఖర్చులు జోడించవచ్చు లేదా నోటిఫికేషన్ యాక్సెస్ ఎనేబుల్ చేయవచ్చు"
 }
 
 fun appStringsForLanguageCode(code: String): AppStrings = when (code) {

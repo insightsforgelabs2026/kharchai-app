@@ -1,5 +1,7 @@
 package com.insightsforgelabs.kharchai.ui.settings
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
 import com.insightsforgelabs.kharchai.domain.ThemeManager
@@ -44,6 +47,9 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onLanguageChange: (code: String) -> Unit,
     onExportCsv: () -> Unit,
+    onExportJson: () -> Unit,
+    onBackupEncrypted: () -> Unit,
+    onRestoreBackup: () -> Unit,
     onCheckUpdates: () -> Unit,
     onRecategorize: () -> Unit,
     onSyncSmsHistory: () -> Unit,
@@ -51,6 +57,7 @@ fun SettingsScreen(
 ) {
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -114,6 +121,55 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(strings.exportCsv)
+                    }
+                }
+            }
+            item {
+                SettingsCard(title = strings.exportJson) {
+                    OutlinedButton(
+                        onClick = onExportJson,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.exportJson)
+                    }
+                }
+            }
+            item {
+                SettingsCard(title = strings.backupEncrypted) {
+                    OutlinedButton(
+                        onClick = onBackupEncrypted,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.backupEncrypted)
+                    }
+                }
+            }
+            item {
+                SettingsCard(title = strings.restoreBackup) {
+                    OutlinedButton(
+                        onClick = onRestoreBackup,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.restoreBackup)
+                    }
+                }
+            }
+            item {
+                SettingsCard(title = strings.keepSyncRunning) {
+                    Text(
+                        text = "Allow the app to run periodic background sync even when the device is dozing.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            context.startActivity(intent)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.keepSyncRunning)
                     }
                 }
             }

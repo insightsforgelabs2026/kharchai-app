@@ -51,7 +51,9 @@ import com.insightsforgelabs.kharchai.data.model.ProfileEntity
 import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
 import com.insightsforgelabs.kharchai.data.repo.Summary
 import com.insightsforgelabs.kharchai.domain.ActivationManager
+import com.insightsforgelabs.kharchai.domain.BackupManager
 import com.insightsforgelabs.kharchai.domain.LogReporter
+import com.insightsforgelabs.kharchai.domain.ReconcileWorker
 import com.insightsforgelabs.kharchai.domain.UpdateDownloader
 import com.insightsforgelabs.kharchai.domain.UpdateNotifier
 import com.insightsforgelabs.kharchai.domain.ThemeManager
@@ -120,6 +122,11 @@ class MainActivity : ComponentActivity() {
         } catch (t: Throwable) {
             _startupError.value = t.stackTraceToString()
         }
+
+        // Enqueue periodic reconcile worker
+        try {
+            ReconcileWorker.enqueuePeriodic(applicationContext)
+        } catch (_: Throwable) { /* WorkManager may not be initialized on some paths */ }
 
         // Stream data to the UI.
         lifecycleScope.launch {
@@ -213,6 +220,37 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // File picker for restore
+            val restoreLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.GetContent()
+            ) { uri ->
+                if (uri != null) {
+                    lifecycleScope.launch {
+                        try {
+                            val input = contentResolver.openInputStream(uri)
+                            val tempFile = java.io.File(cacheDir, "restore_temp.enc")
+                            input?.use { inp ->
+                                tempFile.outputStream().use { out ->
+                                    inp.copyTo(out)
+                                }
+                            }
+                            val success = BackupManager.restoreFrom(
+                                applicationContext, tempFile,
+                                db.expenseDao(), db.categoryRuleDao()
+                            )
+                            Toast.makeText(
+                                this@MainActivity,
+                                if (success) "Backup restored" else "Restore failed",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            tempFile.delete()
+                        } catch (t: Throwable) {
+                            Toast.makeText(this@MainActivity, "Restore failed: ${t.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+
             KharchAITheme(darkTheme = darkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -239,6 +277,9 @@ class MainActivity : ComponentActivity() {
                                 lifecycleScope.launch { themeManager.setThemeMode(mode) }
                             },
                             onShareCsv = { shareCsv() },
+                            onShareJson = { shareJson() },
+                            onBackupEncrypted = { backupEncrypted() },
+                            onRestoreBackup = { restoreLauncher.launch("*/*") },
                             onOpenUrl = { openUrl(it) },
                             showToast = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
                             onSyncSmsHistory = doSyncSmsHistory
@@ -297,6 +338,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun shareJson() {
+        lifecycleScope.launch {
+            val file = BackupManager.exportJson(applicationContext, db.expenseDao(), db.categoryRuleDao())
+            val uri = FileProvider.getUriForFile(
+                this@MainActivity,
+                "${applicationContext.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Export KharchAI JSON"))
+        }
+    }
+
+    private fun backupEncrypted() {
+        lifecycleScope.launch {
+            try {
+                val file = BackupManager.exportEncrypted(applicationContext, db.expenseDao(), db.categoryRuleDao())
+                val uri = FileProvider.getUriForFile(
+                    this@MainActivity,
+                    "${applicationContext.packageName}.fileprovider",
+                    file
+                )
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(intent, "KharchAI encrypted backup"))
+            } catch (t: Throwable) {
+                Toast.makeText(this@MainActivity, "Backup failed: ${t.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun openUrl(url: String) {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
@@ -321,6 +400,9 @@ fun KharchAINavHost(
     currentThemeMode: ThemeManager.ThemeMode,
     onThemeChange: (ThemeManager.ThemeMode) -> Unit,
     onShareCsv: () -> Unit,
+    onShareJson: () -> Unit,
+    onBackupEncrypted: () -> Unit,
+    onRestoreBackup: () -> Unit,
     onOpenUrl: (String) -> Unit,
     showToast: (String) -> Unit,
     onSyncSmsHistory: () -> Unit
@@ -469,6 +551,14 @@ fun KharchAINavHost(
                         val dao = KharchaiDatabase.getInstance(navController.context.applicationContext).expenseDao()
                         dao.getById(id)?.let { repository.deleteExpense(it) }
                     }
+                },
+                onApplyRule = { expenseId, newCategory, keyword, applyRetro ->
+                    scope.launch {
+                        val n = repository.applyRuleFromTransaction(
+                            expenseId, newCategory, keyword, "KEYWORD", applyRetro
+                        )
+                        showToast("Rule created${if (n > 0) ", $n past transactions updated" else ""}")
+                    }
                 }
             )
         }
@@ -518,6 +608,9 @@ fun KharchAINavHost(
                 onBack = { navController.popBackStack() },
                 onLanguageChange = onLanguageChange,
                 onExportCsv = { onShareCsv() },
+                onExportJson = { onShareJson() },
+                onBackupEncrypted = { onBackupEncrypted() },
+                onRestoreBackup = { onRestoreBackup() },
                 onCheckUpdates = {
                     scope.launch {
                         val latest = updateChecker.check()

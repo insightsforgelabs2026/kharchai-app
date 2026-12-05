@@ -15,7 +15,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
     entities = [ExpenseEntity::class, ProfileEntity::class, CategoryRuleEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class KharchaiDatabase : RoomDatabase() {
@@ -27,10 +27,19 @@ abstract class KharchaiDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: KharchaiDatabase? = null
 
-        /** v1 → v2: adds smsHash dedupe column. Preserves all existing data. */
+        /** v1 -> v2: adds smsHash dedupe column. Preserves all existing data. */
         private val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE expenses ADD COLUMN smsHash TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /** v2 -> v3: adds txnType to expenses, matchType and priority to category_rules. */
+        private val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN txnType TEXT NOT NULL DEFAULT 'EXPENSE'")
+                db.execSQL("ALTER TABLE category_rules ADD COLUMN matchType TEXT NOT NULL DEFAULT 'KEYWORD'")
+                db.execSQL("ALTER TABLE category_rules ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
             }
         }
 
@@ -52,7 +61,7 @@ abstract class KharchaiDatabase : RoomDatabase() {
                 "kharchai.db"
             )
                 .openHelperFactory(factory)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
         }
     }

@@ -1,8 +1,11 @@
 package com.insightsforgelabs.kharchai.data.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
+@Serializable
 @Entity(tableName = "expenses")
 data class ExpenseEntity(
     @PrimaryKey(autoGenerate = true)
@@ -14,6 +17,8 @@ data class ExpenseEntity(
     val occurredAt: Long,
     val profileId: Long,
     val isDraft: Boolean = false,
-    @androidx.room.ColumnInfo(defaultValue = "")
-    val smsHash: String = "" // SHA-256 of sender+body — bulletproof dedupe across SMS + notification paths
+    @ColumnInfo(defaultValue = "")
+    val smsHash: String = "", // SHA-256 of sender+body — bulletproof dedupe across SMS + notification paths
+    @ColumnInfo(defaultValue = "EXPENSE")
+    val txnType: String = "EXPENSE" // EXPENSE, INCOME, REFUND, TRANSFER
 )

@@ -87,6 +87,14 @@ fun InsightsScreen(
                 }
             }
 
+            // Leak view — where money actually went this month, biggest leaks first.
+            // Computed locally from the summary the Home screen already holds: renders instantly.
+            if (summary != null && summary.byCategory.isNotEmpty()) {
+                item {
+                    LeakCard(strings = strings, summary = summary)
+                }
+            }
+
             if (summary?.forecastNextMonthPaise != null && summary.forecastNextMonthPaise > 0) {
                 item {
                     ForecastCard(strings = strings, forecastPaise = summary.forecastNextMonthPaise)
@@ -180,8 +188,42 @@ private fun RecurringCard(item: RecurringItem) {
 }
 
 @Composable
-private fun ForecastCard(strings: AppStrings, forecastPaise: Long) {
+private fun LeakCard(strings: AppStrings, summary: Summary) {
     val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
+    val total = summary.byCategory.values.sum().takeIf { it > 0 } ?: 1L
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = strings.leakTitle,
+                style = MaterialTheme.typography.titleLarge
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            summary.byCategory.entries.sortedByDescending { it.value }.forEach { (category, paise) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = category,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${formatter.format(paise / 100.0)} (${(paise * 100 / total)}%)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForecastCard(strings: AppStrings, forecastPaise: Long) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(

@@ -9,10 +9,12 @@ data class ParsedTxn(
     val bank: String,
     val source: String = "sms",
     val accountHint: String? = null,
-    val smsHash: String = ""
+    val smsHash: String = "",
+    val txnType: TxnType = TxnType.EXPENSE
 )
 
 enum class Direction { DEBIT, CREDIT }
+enum class TxnType { EXPENSE, INCOME, REFUND, TRANSFER }
 
 interface IngestSink {
     fun onParsedTxn(txn: ParsedTxn)
@@ -32,6 +34,22 @@ object BankParser {
         "\\bautopay\\b", "\\be-mandate\\b", "\\bmandate\\b",
         "\\bturned (?:off|on)\\b", "\\bverification\\b", "\\botp\\b", "\\bone time password\\b",
         "\\bclick to (?:approve|pay)\\b", "\\bpay now to avoid\\b"
+    ).map { Pattern.compile(it, Pattern.CASE_INSENSITIVE) }
+
+    // ---------- Refund / reversal keywords ----------
+    private val refundWords = Pattern.compile(
+        "(?i)\\b(refund|reversed|reversal|cashback|chargeback|credited back)\\b"
+    )
+
+    // ---------- Transfer keywords (debit side: credit-card payments, self-transfers) ----------
+    private val transferWords = listOf(
+        "(?i)payment.*credit card",
+        "(?i)cc payment",
+        "(?i)towards.*card",
+        "(?i)self transfer",
+        "(?i)own account",
+        "(?i)to self",
+        "(?i)upi self"
     ).map { Pattern.compile(it, Pattern.CASE_INSENSITIVE) }
 
     // ---------- Bank-specific debit patterns ----------
@@ -95,12 +113,14 @@ object BankParser {
                 val amtStr = m.group(1)?.replace(",", "") ?: continue
                 val amountPaise = rupeesToPaise(amtStr) ?: continue
                 val merchant = cleanMerchant(m.group(2))
+                val txnType = resolveTxnType(rule.direction, text)
                 return ParsedTxn(
                     amountPaise = amountPaise,
                     merchant = merchant,
                     direction = rule.direction,
                     bank = rule.bank,
-                    accountHint = extractAccountHint(text)
+                    accountHint = extractAccountHint(text),
+                    txnType = txnType
                 )
             }
         }
@@ -116,17 +136,30 @@ object BankParser {
             }
             if (direction != null) {
                 val amountPaise = extractAmount(text) ?: return null
+                val txnType = resolveTxnType(direction, text)
                 return ParsedTxn(
                     amountPaise = amountPaise,
                     merchant = cleanMerchant(extractMerchantRaw(text)),
                     direction = direction,
                     bank = sender ?: "Unknown",
-                    accountHint = extractAccountHint(text)
+                    accountHint = extractAccountHint(text),
+                    txnType = txnType
                 )
             }
         }
 
         return null
+    }
+
+    private fun resolveTxnType(direction: Direction, text: String): TxnType {
+        val isRefund = refundWords.matcher(text).find()
+        val isTransfer = transferWords.any { it.matcher(text).find() }
+        return when {
+            direction == Direction.CREDIT && isRefund -> TxnType.REFUND
+            direction == Direction.CREDIT -> TxnType.INCOME
+            direction == Direction.DEBIT && isTransfer -> TxnType.TRANSFER
+            else -> TxnType.EXPENSE
+        }
     }
 
     /** SHA-256 of normalized sender+body — stable dedupe key across SMS and notification paths. */
@@ -141,7 +174,7 @@ object BankParser {
         var m = raw.trim()
         m = m.replace(Regex("(?i)^VPA\\s+"), "")
         if (m.contains("@")) m = m.substringBefore("@")
-        m = m.replace(Regex("(?i)\\.?(Ref\\s*No|UPI\\s*Ref).*$"), "")
+        m = m.replace(Regex("(?i)\\.?(Ref\\s*No|UPI\\s*Ref).*$") ,"")
         m = m.replace(Regex("[._](payu|paytm|ybl|okicici|okhdfc|okaxis|oksbi|mairtel)$"), "")
         m = m.replace(Regex("\\s+"), " ").trim(' ', '.', ',', '-')
         if (m.length > 60) m = m.take(60).trim()
@@ -176,7 +209,7 @@ object BankParser {
             val idx = lower.indexOf(kw)
             if (idx >= 0) {
                 val after = text.substring(idx + kw.length).trimStart().trimStart(':', ' ', '-')
-                return after.split("[,.;\\n]|\\s{2,}".toRegex()).firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                return after.split("[,.,;\\n]|\\s{2,}".toRegex()).firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
             }
         }
         return null

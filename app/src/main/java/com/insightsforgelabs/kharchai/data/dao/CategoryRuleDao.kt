@@ -18,10 +18,17 @@ interface CategoryRuleDao {
     @Query("SELECT * FROM category_rules")
     fun observeAll(): Flow<List<CategoryRuleEntity>>
 
+    @Query("SELECT * FROM category_rules")
+    suspend fun getAll(): List<CategoryRuleEntity>
+
     /**
      * Returns ALL rules whose keyword is a substring of [merchant].
      * Callers must apply tiebreak (longest keyword wins).
+     * Kept for KEYWORD match type compatibility.
      */
     @Query("SELECT * FROM category_rules WHERE :merchant LIKE '%' || merchantKeyword || '%'")
     suspend fun findAllMatches(merchant: String): List<CategoryRuleEntity>
+
+    @Query("DELETE FROM category_rules")
+    suspend fun deleteAll()
 }

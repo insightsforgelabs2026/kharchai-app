@@ -86,7 +86,8 @@ fun HomeScreen(
                     strings = strings,
                     label = monthLabel,
                     totalPaise = summary?.totalThisMonthPaise ?: 0L,
-                    incomePaise = summary?.incomeThisMonthPaise ?: 0L
+                    incomePaise = summary?.incomeThisMonthPaise ?: 0L,
+                    runwayPaise = summary?.runwayThisMonthPaise ?: 0L
                 )
             }
 
@@ -169,7 +170,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun MonthTotalCard(strings: AppStrings, label: String, totalPaise: Long, incomePaise: Long) {
+private fun MonthTotalCard(strings: AppStrings, label: String, totalPaise: Long, incomePaise: Long, runwayPaise: Long) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -193,6 +194,12 @@ private fun MonthTotalCard(strings: AppStrings, label: String, totalPaise: Long,
                 Text(
                     text = "${strings.incomeThisMonth}: ${formatRupees(incomePaise)}",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Text(
+                    text = "${strings.runwayLeft}: ${formatRupees(runwayPaise)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }

@@ -10,6 +10,7 @@ import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
 import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
 import com.insightsforgelabs.kharchai.ingest.parser.BankParser
 import com.insightsforgelabs.kharchai.ingest.parser.Direction
+import com.insightsforgelabs.kharchai.ingest.parser.TxnType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -87,7 +88,6 @@ class SmsHistorySync(
 
                     val parsed = BankParser.parse(address, body)
                     if (parsed == null) { skipped++; continue }
-                    val isCredit = parsed.direction == Direction.CREDIT
 
                     val note = buildString {
                         append("${parsed.bank}: ${parsed.merchant}")
@@ -102,16 +102,23 @@ class SmsHistorySync(
                     )
                     if (exists) { skipped++; continue }
 
+                    val category = when (parsed.txnType) {
+                        TxnType.INCOME -> "Income"
+                        TxnType.TRANSFER -> "Transfer"
+                        else -> repository.categorize(note, parsed.merchant)
+                    }
+
                     batch.add(
                         ExpenseEntity(
                             amountPaise = parsed.amountPaise,
-                            category = if (isCredit) "Income" else repository.categorize(note, parsed.merchant),
+                            category = category,
                             note = note,
                             source = "sms",
                             occurredAt = date,
                             profileId = 1L,
                             isDraft = true,
-                            smsHash = hash
+                            smsHash = hash,
+                            txnType = parsed.txnType.name
                         )
                     )
                     importedDates.add(date)

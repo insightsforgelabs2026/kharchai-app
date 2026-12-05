@@ -54,8 +54,19 @@ object MerchantCategories {
         // Education
         "school" to "Education", "college" to "Education", "udemy" to "Education",
         "coursera" to "Education", "byju" to "Education",
-        // Transfers & Finance
+        // Transfers & Finance — gateways are transfers, but EMI/loans are REAL expenses
+        // (misclassifying EMI as Transfer silently removes it from "where money went").
         "payu" to "Transfer", "cashfree" to "Transfer", "razorpay" to "Transfer",
-        "emi" to "Transfer", "loan" to "Transfer"
+        // EMI & Loans
+        "emi" to "EMI & Loans", "loan" to "EMI & Loans", "mortgage" to "EMI & Loans",
+        "lending" to "EMI & Loans",
+        // Household
+        "household" to "Household", "rent" to "Household", "maid" to "Household",
+        // Business
+        "business" to "Business", "gst" to "Business",
+        // Investment extras
+        "stocks" to "Investment", "mutual fund" to "Investment",
+        // Income markers (credits)
+        "salary" to "Income"
     ).map { (kw, cat) -> CategoryRuleEntity(merchantKeyword = kw, category = cat) }
 }

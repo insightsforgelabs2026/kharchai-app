@@ -56,6 +56,9 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE profileId = :profileId AND occurredAt >= :start ORDER BY occurredAt DESC")
     suspend fun getSince(profileId: Long, start: Long): List<ExpenseEntity>
 
+    @Query("DELETE FROM expenses")
+    suspend fun deleteAll()
+
     /**
      * Batch dedupe: load existing expenses in the given date range.
      * Returns (note, amountPaise, occurredAt) triples for in-memory deduping.

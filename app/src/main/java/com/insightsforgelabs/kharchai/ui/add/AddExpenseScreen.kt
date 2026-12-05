@@ -34,7 +34,8 @@ import com.insightsforgelabs.kharchai.data.i18n.AppStrings
 
 private val DEFAULT_CATEGORIES = listOf(
     "Food", "Travel", "Shopping", "Bills", "Entertainment",
-    "Health", "Education", "Groceries", "Transfer", "Other"
+    "Health", "Education", "Groceries", "Household", "EMI & Loans",
+    "Investment", "Business", "Income", "Transfer", "Other"
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
