@@ -413,8 +413,6 @@ class ExpenseRepository(
         }
         updated
     }
-}
-
 
     /** Anonymized aggregates for the backend AI — no notes, no SMS text, only totals. */
     suspend fun buildAiContextJson(): org.json.JSONObject = withContext(Dispatchers.IO) {
@@ -429,6 +427,7 @@ class ExpenseRepository(
             .put("suggestions", org.json.JSONArray(
                 summary.suggestions.take(3).map { it.title }))
     }
+}
 
 data class Summary(
     val totalThisMonthPaise: Long,

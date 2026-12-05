@@ -50,6 +50,7 @@ import com.insightsforgelabs.kharchai.data.model.ProfileEntity
 import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
 import com.insightsforgelabs.kharchai.data.repo.Summary
 import com.insightsforgelabs.kharchai.domain.ActivationManager
+import com.insightsforgelabs.kharchai.domain.LogReporter
 import com.insightsforgelabs.kharchai.domain.ThemeManager
 import com.insightsforgelabs.kharchai.domain.UpdateChecker
 import com.insightsforgelabs.kharchai.ingest.IngestBus
