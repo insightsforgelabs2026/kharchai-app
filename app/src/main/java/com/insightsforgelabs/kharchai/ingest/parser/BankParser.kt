@@ -10,7 +10,11 @@ data class ParsedTxn(
     val source: String = "sms",
     val accountHint: String? = null,
     val smsHash: String = "",
-    val txnType: TxnType = TxnType.EXPENSE
+    val txnType: TxnType = TxnType.EXPENSE,
+    /** True when the counterparty looks like a person (VPA handle / contact name),
+     *  not a merchant — repository uses this to file uncategorized person payments
+     *  under their own "Transfer" category instead of leaving them Uncategorized. */
+    val personTransfer: Boolean = false
 )
 
 enum class Direction { DEBIT, CREDIT }
@@ -112,7 +116,8 @@ object BankParser {
             if (m.find()) {
                 val amtStr = m.group(1)?.replace(",", "") ?: continue
                 val amountPaise = rupeesToPaise(amtStr) ?: continue
-                val merchant = cleanMerchant(m.group(2))
+                val rawMerchant = m.group(2)
+                val merchant = cleanMerchant(rawMerchant)
                 val txnType = resolveTxnType(rule.direction, text)
                 return ParsedTxn(
                     amountPaise = amountPaise,
@@ -120,7 +125,8 @@ object BankParser {
                     direction = rule.direction,
                     bank = rule.bank,
                     accountHint = extractAccountHint(text),
-                    txnType = txnType
+                    txnType = txnType,
+                    personTransfer = detectPersonTransfer(text, rawMerchant)
                 )
             }
         }
@@ -137,18 +143,30 @@ object BankParser {
             if (direction != null) {
                 val amountPaise = extractAmount(text) ?: return null
                 val txnType = resolveTxnType(direction, text)
+                val rawMerchant = extractMerchantRaw(text)
                 return ParsedTxn(
                     amountPaise = amountPaise,
-                    merchant = cleanMerchant(extractMerchantRaw(text)),
+                    merchant = cleanMerchant(rawMerchant),
                     direction = direction,
                     bank = sender ?: "Unknown",
                     accountHint = extractAccountHint(text),
-                    txnType = txnType
+                    txnType = txnType,
+                    personTransfer = detectPersonTransfer(text, rawMerchant)
                 )
             }
         }
 
         return null
+    }
+
+    /**
+     * Person/contact transfer detection: a VPA/UPI handle (name@bank) or an explicit
+     * "VPA" marker in the SMS means the counterparty is a person, not a merchant.
+     * Only debits matter here — callers combine this with the rules engine.
+     */
+    private fun detectPersonTransfer(text: String, rawMerchant: String?): Boolean {
+        if (rawMerchant != null && rawMerchant.contains("@")) return true
+        return Pattern.compile("(?i)\\bVPA\\b").matcher(text).find()
     }
 
     private fun resolveTxnType(direction: Direction, text: String): TxnType {

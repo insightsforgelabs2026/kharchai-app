@@ -102,10 +102,17 @@ class SmsHistorySync(
                     )
                     if (exists) { skipped++; continue }
 
-                    val category = when (parsed.txnType) {
+                    var category = when (parsed.txnType) {
                         TxnType.INCOME -> "Income"
                         TxnType.TRANSFER -> "Transfer"
                         else -> repository.categorize(note, parsed.merchant)
+                    }
+                    var txnType = parsed.txnType
+                    // Person/contact transfer with no merchant rule match → own "Transfer" category
+                    if (category == "Uncategorized" && parsed.personTransfer &&
+                        parsed.direction == com.insightsforgelabs.kharchai.ingest.parser.Direction.DEBIT) {
+                        category = "Transfer"
+                        txnType = TxnType.TRANSFER
                     }
 
                     batch.add(
@@ -118,7 +125,7 @@ class SmsHistorySync(
                             profileId = 1L,
                             isDraft = true,
                             smsHash = hash,
-                            txnType = parsed.txnType.name
+                            txnType = txnType.name
                         )
                     )
                     importedDates.add(date)

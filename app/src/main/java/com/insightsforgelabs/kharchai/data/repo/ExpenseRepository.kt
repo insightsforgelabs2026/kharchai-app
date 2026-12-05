@@ -383,11 +383,20 @@ class ExpenseRepository(
                 append("${txn.bank}: ${txn.merchant}")
                 txn.accountHint?.let { append(" · A/c $it") }
             }
-            val category = when (txn.txnType) {
+            var category = when (txn.txnType) {
                 TxnType.INCOME -> "Income"
                 TxnType.REFUND -> categorize(note, txn.merchant)
                 TxnType.TRANSFER -> "Transfer"
                 else -> categorize(note, txn.merchant)
+            }
+            var txnType = txn.txnType
+            // Person/contact transfer with no merchant rule match → own "Transfer"
+            // category. The contact name stays in the note, and the user can edit
+            // this transaction in Drafts ("Fix & create rule") to move it elsewhere.
+            if (category == "Uncategorized" && txn.personTransfer &&
+                txn.direction == com.insightsforgelabs.kharchai.ingest.parser.Direction.DEBIT) {
+                category = "Transfer"
+                txnType = TxnType.TRANSFER
             }
             val draft = ExpenseEntity(
                 amountPaise = txn.amountPaise,
@@ -398,7 +407,7 @@ class ExpenseRepository(
                 profileId = 1, // default profile TODO: allow profile selection
                 isDraft = true,
                 smsHash = txn.smsHash,
-                txnType = txn.txnType.name
+                txnType = txnType.name
             )
             expenseDao.insert(draft)
         }

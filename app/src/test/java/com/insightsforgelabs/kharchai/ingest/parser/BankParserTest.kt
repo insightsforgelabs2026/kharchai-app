@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import com.insightsforgelabs.kharchai.domain.NetSpend
+import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
 
 class BankParserTest {
 
@@ -92,5 +94,44 @@ class BankParserTest {
         val h3 = BankParser.messageHash("VM-FEDBNK", "Rs.500  debited") // extra space
         assertEquals(h1, h2)
         assertEquals(h1, h3) // normalized whitespace
+    }
+
+    @Test
+    fun `VPA handle debit flags personTransfer`() {
+        val txn = BankParser.parse(
+            "VM-FEDBNK",
+            "Rs.10000 debited to VPA rahul@okhdfc. Federal Bank"
+        )
+        assertNotNull(txn)
+        assertEquals(true, txn!!.personTransfer)
+        assertEquals(Direction.DEBIT, txn.direction)
+    }
+
+    @Test
+    fun `merchant payment is not flagged personTransfer`() {
+        val txn = BankParser.parse(
+            "VM-PAYTM",
+            "Rs.350 paid to Swiggy via UPI. UPI Ref: 1234567890"
+        )
+        assertNotNull(txn)
+        assertEquals(false, txn!!.personTransfer)
+    }
+
+    @Test
+    fun `runway counts transfers as outflow`() {
+        // Ledger check: income 1,50,000 - (60k EMI + 16k card + 10k friend + 44k household
+        // + 5k stocks + 5k business) = 10,000 runway; transfers (card) must NOT vanish.
+        val rows = listOf(
+            ExpenseEntity(amountPaise = 150_000_00L, category = "Income", note = "salary", source = "manual", occurredAt = 0, profileId = 1, txnType = "INCOME"),
+            ExpenseEntity(amountPaise = 60_000_00L, category = "EMI & Loans", note = "emi", source = "manual", occurredAt = 0, profileId = 1),
+            ExpenseEntity(amountPaise = 16_000_00L, category = "Transfer", note = "cc payment", source = "manual", occurredAt = 0, profileId = 1, txnType = "TRANSFER"),
+            ExpenseEntity(amountPaise = 44_000_00L, category = "Household", note = "household", source = "manual", occurredAt = 0, profileId = 1),
+            ExpenseEntity(amountPaise = 10_000_00L, category = "Transfer", note = "friend", source = "manual", occurredAt = 0, profileId = 1, txnType = "TRANSFER"),
+            ExpenseEntity(amountPaise = 5_000_00L, category = "Investment", note = "stocks", source = "manual", occurredAt = 0, profileId = 1),
+            ExpenseEntity(amountPaise = 5_000_00L, category = "Business", note = "business", source = "manual", occurredAt = 0, profileId = 1)
+        )
+        assertEquals(10_000_00L, NetSpend.computeRunway(rows))
+        // Net spend excludes transfers: 60k + 44k + 5k + 5k = 1,14,000
+        assertEquals(114_000_00L, NetSpend.computeNetSpend(rows))
     }
 }
