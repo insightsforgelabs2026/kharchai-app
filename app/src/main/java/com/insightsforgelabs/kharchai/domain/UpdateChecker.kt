@@ -11,7 +11,7 @@ import okhttp3.Request
 class UpdateChecker {
     private val client = OkHttpClient()
     private val json = Json { ignoreUnknownKeys = true }
-    private val url = "https://kharchai.insightsforgelabs.com/api/latest.json"
+    private val url = "https://kharchai-api-production.up.railway.app/api/update/latest"
 
     suspend fun check(): LatestInfo? = withContext(Dispatchers.IO) {
         try {

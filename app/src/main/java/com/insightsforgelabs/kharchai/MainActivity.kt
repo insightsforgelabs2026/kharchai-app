@@ -52,6 +52,7 @@ import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
 import com.insightsforgelabs.kharchai.data.repo.Summary
 import com.insightsforgelabs.kharchai.domain.ActivationManager
 import com.insightsforgelabs.kharchai.domain.LogReporter
+import com.insightsforgelabs.kharchai.domain.UpdateNotifier
 import com.insightsforgelabs.kharchai.domain.ThemeManager
 import com.insightsforgelabs.kharchai.domain.UpdateChecker
 import com.insightsforgelabs.kharchai.ingest.IngestBus
@@ -140,6 +141,23 @@ class MainActivity : ComponentActivity() {
                 _startupError.value = t.stackTraceToString()
             }
         }
+        // Update notification: check manifest on every start, notify when newer
+        lifecycleScope.launch {
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    androidx.core.app.ActivityCompat.requestPermissions(
+                        this@MainActivity,
+                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 42
+                    )
+                }
+                val latest = updateChecker.check()
+                if (latest != null) {
+                    LogReporter.log("info", "update_available", "latest=${latest.versionName}")
+                    UpdateNotifier.notifyIfNewer(applicationContext, latest, BuildConfig.VERSION_NAME)
+                }
+            } catch (_: Exception) { /* ignore */ }
+        }
+
         // Seed category rules OUTSIDE Room callbacks — seeding inside onCreate
         // deadlock-hangs the first DB access on fresh installs.
         lifecycleScope.launch {
@@ -301,16 +319,21 @@ fun KharchAINavHost(
 
     // Plain briefing: local rules instantly, Kimi backend refreshes when online
     var briefing by remember { mutableStateOf<List<String>>(emptyList()) }
+    var briefingProcessedLabel by remember { mutableStateOf("") }
     LaunchedEffect(summary) {
         scope.launch {
+            val now = java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault())
+                .format(java.util.Date())
             val local = repository.buildLocalBriefing()
             briefing = local
+            briefingProcessedLabel = "Processed $now · offline rules"
             try {
                 val ctx = repository.buildAiContextJson()
                 val remote = com.insightsforgelabs.kharchai.data.remote.ApiClient()
                     .briefing(LogReporter.deviceId(), BuildConfig.VERSION_NAME, ctx)
                 if (remote != null && remote.isNotEmpty()) {
                     briefing = remote
+                    briefingProcessedLabel = "Processed $now · Kimi AI"
                     LogReporter.log("info", "briefing_remote", "points=${remote.size}")
                 } else {
                     LogReporter.log("warn", "briefing_local", "points=${local.size}")
@@ -384,6 +407,9 @@ fun KharchAINavHost(
                 strings = strings,
                 summary = summary,
                 briefingPoints = briefing,
+                monthLabel = java.text.SimpleDateFormat("MMMM yyyy", java.util.Locale.getDefault())
+                    .format(java.util.Date()),
+                processedLabel = briefingProcessedLabel,
                 onAddExpense = { navController.navigate(Screen.AddExpense.route) },
                 onNavigateToDrafts = { navController.navigate(Screen.Drafts.route) },
                 onNavigateToHistory = { navController.navigate(Screen.History.route) },

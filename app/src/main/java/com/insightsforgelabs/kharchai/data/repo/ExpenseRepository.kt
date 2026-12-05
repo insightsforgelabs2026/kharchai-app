@@ -432,7 +432,9 @@ class ExpenseRepository(
      * Same contract as the backend: a few short points — where money is going, what to do.
      */
     suspend fun buildLocalBriefing(): List<String> = withContext(Dispatchers.IO) {
-        val all = expenseDao.exportAll().filter { !it.isDraft }
+        // Same dataset as the Home totals (drafts included) — briefing and card must never disagree.
+        val all = expenseDao.exportAll()
+        val draftCount = all.count { it.isDraft }
         val summary = computeSummary(all)
         val fmt = { paise: Long -> "₹" + java.text.NumberFormat.getInstance(java.util.Locale("en", "IN"))
             .format(paise / 100.0) }
@@ -445,6 +447,9 @@ class ExpenseRepository(
         }
         if (summary.forecastNextMonthPaise > 0) {
             points.add("On current pace you'll spend about ${fmt(summary.forecastNextMonthPaise)} next month.")
+        }
+        if (draftCount > 0) {
+            points.add("You have $draftCount expenses waiting for confirmation — review them in Drafts.")
         }
         if (summary.totalThisMonthPaise == 0L) {
             points.clear()

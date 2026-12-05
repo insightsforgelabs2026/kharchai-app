@@ -45,6 +45,8 @@ fun HomeScreen(
     strings: AppStrings,
     summary: Summary?,
     briefingPoints: List<String>,
+    monthLabel: String,
+    processedLabel: String,
     onAddExpense: () -> Unit,
     onNavigateToDrafts: () -> Unit,
     onNavigateToHistory: () -> Unit,
@@ -82,6 +84,7 @@ fun HomeScreen(
             item {
                 MonthTotalCard(
                     strings = strings,
+                    label = monthLabel,
                     totalPaise = summary?.totalThisMonthPaise ?: 0L,
                     incomePaise = summary?.incomeThisMonthPaise ?: 0L
                 )
@@ -109,6 +112,12 @@ fun HomeScreen(
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = processedLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -160,7 +169,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun MonthTotalCard(strings: AppStrings, totalPaise: Long, incomePaise: Long) {
+private fun MonthTotalCard(strings: AppStrings, label: String, totalPaise: Long, incomePaise: Long) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -169,7 +178,7 @@ private fun MonthTotalCard(strings: AppStrings, totalPaise: Long, incomePaise: L
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = strings.monthTotal,
+                text = label,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
