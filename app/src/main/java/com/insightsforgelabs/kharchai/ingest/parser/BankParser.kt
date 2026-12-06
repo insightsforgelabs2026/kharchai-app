@@ -384,7 +384,7 @@ object BankParser {
     }
 
     fun messageHash(sender: String?, body: String): String {
-        val normalized = "${sender.orEmpty().uppercase()}|${body.trim().replace(Regex("\\s+"), " "}"
+        val normalized = "${sender.orEmpty().uppercase()}|${body.trim().replace(Regex("\\s+"), " ")}"
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         return digest.digest(normalized.toByteArray()).joinToString("") { "%02x".format(it) }
     }
