@@ -266,7 +266,7 @@ class MainActivity : ComponentActivity() {
                         StartupErrorScreen(errorText = err)
                     } else {
                         CompositionLocalProvider(LocalAppStrings provides strings) {
-                            val handleSyncSms = {
+                            val handleSyncSms: () -> Unit = {
                                 val ctx = this@MainActivity
                                 if (!SyncBridge.hasPermission(ctx)) {
                                     androidx.core.app.ActivityCompat.requestPermissions(
