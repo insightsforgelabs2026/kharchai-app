@@ -809,7 +809,7 @@ fun KharchAINavHost(
                                     "info", "update_selected",
                                     "versionCode=${BuildConfig.VERSION_CODE} flavor=fullSms latest=${latest.versionName} latestCode=${latest.versionCode}"
                                 )
-                                UpdateDownloader.start(applicationContext, latest.apkUrl, latest.versionName)
+                                UpdateDownloader.start(navController.context.applicationContext, latest.apkUrl, latest.versionName)
                                 showToast("Downloading the fullSms update in the background…")
                             } else {
                                 showToast("You're on the latest fullSms version")
