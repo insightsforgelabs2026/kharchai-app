@@ -581,7 +581,7 @@ class ExpenseRepository(
         }
         if (summary.totalThisMonthPaise == 0L) {
             points.clear()
-            points.add("No expenses yet — add one or sync your SMS history to get your briefing.")
+            points.add(if (com.insightsforgelabs.kharchai.BuildConfig.SMS_INGEST_ENABLED) "No expenses yet — add one or sync your SMS history to get your briefing." else "No expenses yet — add one, paste a bank SMS, or import a statement to get your briefing.")
         }
         points.take(5)
     }

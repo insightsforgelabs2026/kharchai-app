@@ -148,12 +148,13 @@ fun HomeScreen(
                 }
             }
 
-            // Sync action
+            // Sync action (SMS build only — safe build gets Paste/Import instead)
+            if (BuildConfig.SMS_INGEST_ENABLED) {
             item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(
                         onClick = onSyncSmsHistory,
-                        enabled = !isSyncing && BuildConfig.SMS_INGEST_ENABLED,
+                        enabled = !isSyncing,
                         modifier = Modifier.weight(1f)
                     ) {
                         if (isSyncing) {
@@ -172,6 +173,22 @@ fun HomeScreen(
                         Text("Paste")
                     }
                 }
+            }
+            } else {
+            item {
+                OutlinedButton(onClick = onPasteSms, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.ContentPaste, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Paste bank SMS")
+                }
+            }
+            item {
+                Text(
+                    text = "Offline build — no SMS access. Add transactions with Paste or Import CSV.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             }
             item {
                 OutlinedButton(onClick = onImportStatement, modifier = Modifier.fillMaxWidth()) {
