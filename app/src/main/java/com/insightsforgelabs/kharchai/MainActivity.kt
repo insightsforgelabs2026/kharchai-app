@@ -299,7 +299,8 @@ class MainActivity : ComponentActivity() {
                                         _prefilledNote.value = text
                                     }
                                 }
-                            }
+                            },
+                            prefilledNote = prefilledNote
                         )
                     }
                     }
@@ -423,7 +424,8 @@ fun KharchAINavHost(
     onOpenUrl: (String) -> Unit,
     showToast: (String) -> Unit,
     onImportStatement: () -> Unit,
-    onHandleShareText: (String) -> Unit
+    onHandleShareText: (String) -> Unit,
+    prefilledNote: StateFlow<String>
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
