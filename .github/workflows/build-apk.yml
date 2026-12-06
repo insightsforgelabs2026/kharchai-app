@@ -113,6 +113,7 @@ jobs:
 
       - name: Deploy site to Railway
         working-directory: site
+        continue-on-error: true  # marketing-site redeploy is non-blocking; APK pipeline status must not depend on it
         run: |
           npm install -g --allow-scripts=@railway/cli @railway/cli
           RAIL=$(find ~/.npm-global /usr/local/lib -name railway -type f -path "*/bin/*" 2>/dev/null | head -1)
