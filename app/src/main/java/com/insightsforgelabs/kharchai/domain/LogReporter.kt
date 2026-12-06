@@ -19,7 +19,11 @@ object LogReporter {
     private val scope = CoroutineScope(Dispatchers.IO)
     private var deviceId: String = "unknown"
 
+    private var enabled = false
+
     fun install(context: Context) {
+        if (!BuildConfig.SMS_INGEST_ENABLED) return
+        enabled = true
         deviceId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
@@ -30,6 +34,7 @@ object LogReporter {
     }
 
     fun log(level: String, event: String, detail: String) {
+        if (!enabled) return
         scope.launch {
             api.postLog(deviceId, BuildConfig.VERSION_NAME, level, event, detail.take(1500))
         }

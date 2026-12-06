@@ -15,7 +15,6 @@ android {
         targetSdk = 34
         versionCode = 20
         versionName = "0.1.19-friends"
-        buildConfigField("boolean", "INGEST_SMS", "true")
     }
 
     signingConfigs {
@@ -27,6 +26,8 @@ android {
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_PASSWORD")
             }
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
@@ -41,6 +42,20 @@ android {
             if (System.getenv("KEYSTORE_PATH") != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
+        }
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("playProtectSafe") {
+            dimension = "distribution"
+            applicationIdSuffix = ".safe"
+            versionNameSuffix = "-safe"
+            buildConfigField("boolean", "SMS_INGEST_ENABLED", "false")
+        }
+        create("fullSms") {
+            dimension = "distribution"
+            buildConfigField("boolean", "SMS_INGEST_ENABLED", "true")
         }
     }
     compileOptions {

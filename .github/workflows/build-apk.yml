@@ -23,36 +23,92 @@ jobs:
       - name: Verify Android SDK
         run: echo "ANDROID_HOME=$ANDROID_HOME" && ls "$ANDROID_HOME/platforms"
 
+      - name: Install apksigner
+        run: |
+          sdkmanager "build-tools;34.0.0" --sdk_root="$ANDROID_HOME"
+          export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH"
+          apksigner --version
+
       - name: Decode release keystore
         run: echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore.jks"
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
 
-      - name: Build signed release APK
-        run: gradle :app:assembleRelease --no-daemon
+      - name: Build playProtectSafe release APK
+        run: gradle :app:assemblePlayProtectSafeRelease --no-daemon
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/keystore.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
-      - name: Upload APK as artifact
+      - name: Build fullSms release APK
+        run: gradle :app:assembleFullSmsRelease --no-daemon
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/keystore.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+      - name: apksigner verify playProtectSafe
+        run: |
+          export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH"
+          apksigner verify --verbose --print-certs \
+            app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk
+
+      - name: apksigner verify fullSms
+        run: |
+          export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH"
+          apksigner verify --verbose --print-certs \
+            app/build/outputs/apk/fullSms/release/app-fullSms-release.apk
+
+      - name: Run unit tests (both flavors)
+        run: gradle testPlayProtectSafeDebugUnitTest testFullSmsDebugUnitTest --no-daemon
+
+      - name: Upload safe APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kharchai-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          name: kharchai-playProtectSafe-release
+          path: app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk
 
-      - name: Publish APK to website repo
+      - name: Upload fullSms APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kharchai-fullSms-release
+          path: app/build/outputs/apk/fullSms/release/app-fullSms-release.apk
+
+      - name: Publish APKs to website repo
         run: |
           VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          echo "Publishing kharchai-$VER.apk"
+          SAFE_APK="app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk"
+          FULL_APK="app/build/outputs/apk/fullSms/release/app-fullSms-release.apk"
+          SAFE_NAME="kharchai-playProtectSafe-${VER}-safe.apk"
+          FULL_NAME="kharchai-fullSms-${VER}.apk"
+
+          echo "Publishing $SAFE_NAME (PRIMARY — Play Protect safe, offline)"
+          echo "Also publishing $FULL_NAME (requires ADB or developer-verified installation)"
+
           git clone --depth 1 "https://x-access-token:${GH_PUSH_TOKEN}@github.com/insightsforgelabs2026/kharchai-site.git" site
-          cp app/build/outputs/apk/release/app-release.apk "site/apk/kharchai-$VER.apk"
+
+          cp "$SAFE_APK" "site/apk/$SAFE_NAME"
+          cp "$FULL_APK" "site/apk/$FULL_NAME"
+
+          # Update latest.json manifest pointing at the safe APK as primary
+          cat > site/apk/latest.json <<EOF
+          {
+            "versionName": "${VER}-safe",
+            "safeApkUrl": "apk/$SAFE_NAME",
+            "fullSmsApkUrl": "apk/$FULL_NAME",
+            "flavor": "playProtectSafe",
+            "build": ${{ github.run_number }}
+          }
+          EOF
+
           cd site
           git config user.email "hello@insightsforgelabs.com"
           git config user.name "KharchAI CI"
-          git add "apk/kharchai-$VER.apk"
-          git commit -m "APK $VER build ${{ github.run_number }}" || echo "no changes"
+          git add "apk/$SAFE_NAME" "apk/$FULL_NAME" apk/latest.json
+          git commit -m "APK $VER build ${{ github.run_number }} — playProtectSafe + fullSms" || echo "no changes"
           git push
         env:
           GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}

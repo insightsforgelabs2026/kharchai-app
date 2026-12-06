@@ -44,11 +44,12 @@ fun AddExpenseScreen(
     strings: AppStrings,
     onBack: () -> Unit,
     onSave: (amountPaise: Long, category: String, note: String) -> Unit,
+    prefilledNote: String = "",
     modifier: Modifier = Modifier
 ) {
     var amountText by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
-    var note by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf(prefilledNote) }
 
     val amountPaise = amountText.toDoubleOrNull()?.let { (it * 100).toLong() } ?: 0L
     val canSave = amountPaise > 0 && !selectedCategory.isNullOrBlank()

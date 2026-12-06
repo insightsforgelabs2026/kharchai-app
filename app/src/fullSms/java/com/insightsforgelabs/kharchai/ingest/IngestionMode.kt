@@ -14,7 +14,7 @@ enum class IngestionMode {
 
 object IngestionModeResolver {
     fun resolve(context: Context): IngestionMode {
-        if (!BuildConfig.INGEST_SMS) return IngestionMode.MANUAL_ONLY
+        if (!BuildConfig.SMS_INGEST_ENABLED) return IngestionMode.MANUAL_ONLY
 
         val hasSms = ContextCompat.checkSelfPermission(
             context, android.Manifest.permission.READ_SMS

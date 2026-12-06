@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.insightsforgelabs.kharchai.BuildConfig
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
 import com.insightsforgelabs.kharchai.data.repo.Summary
 import java.text.NumberFormat
@@ -54,6 +57,8 @@ fun HomeScreen(
     onNavigateToAi: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onSyncSmsHistory: () -> Unit,
+    onImportStatement: () -> Unit,
+    onPasteSms: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -151,6 +156,31 @@ fun HomeScreen(
                 }
             }
 
+            // Zero-permission ingestion actions
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onPasteSms,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.ContentPaste, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Paste SMS")
+                    }
+                    OutlinedButton(
+                        onClick = onImportStatement,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.UploadFile, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Import CSV")
+                    }
+                }
+            }
+
             if (summary == null || summary.totalThisMonthPaise == 0L) {
                 item {
                     Column(
@@ -159,8 +189,10 @@ fun HomeScreen(
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        OutlinedButton(onClick = onSyncSmsHistory) {
-                            Text(strings.syncHistoryTitle)
+                        if (BuildConfig.SMS_INGEST_ENABLED) {
+                            OutlinedButton(onClick = onSyncSmsHistory) {
+                                Text(strings.syncHistoryTitle)
+                            }
                         }
                     }
                 }

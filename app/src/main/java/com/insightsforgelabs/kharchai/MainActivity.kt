@@ -1,8 +1,6 @@
 package com.insightsforgelabs.kharchai
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
@@ -35,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
@@ -54,12 +51,13 @@ import com.insightsforgelabs.kharchai.domain.ActivationManager
 import com.insightsforgelabs.kharchai.domain.BackupManager
 import com.insightsforgelabs.kharchai.domain.LogReporter
 import com.insightsforgelabs.kharchai.domain.ReconcileWorker
-import com.insightsforgelabs.kharchai.domain.UpdateDownloader
-import com.insightsforgelabs.kharchai.domain.UpdateNotifier
 import com.insightsforgelabs.kharchai.domain.ThemeManager
 import com.insightsforgelabs.kharchai.domain.UpdateChecker
+import com.insightsforgelabs.kharchai.domain.UpdateDownloader
+import com.insightsforgelabs.kharchai.domain.UpdateNotifier
 import com.insightsforgelabs.kharchai.ingest.IngestBus
-import com.insightsforgelabs.kharchai.ingest.sms.SmsHistorySync
+import com.insightsforgelabs.kharchai.ingest.parser.BankParser
+import com.insightsforgelabs.kharchai.ingest.zero.ZeroPermissionIngest
 import com.insightsforgelabs.kharchai.ui.add.AddExpenseScreen
 import com.insightsforgelabs.kharchai.ui.ai.AiScreen
 import com.insightsforgelabs.kharchai.ui.drafts.DraftsScreen
@@ -90,9 +88,6 @@ class MainActivity : ComponentActivity() {
     }
     private val activationManager by lazy { ActivationManager(applicationContext) }
     private val themeManager by lazy { ThemeManager(applicationContext) }
-    private val updateChecker = UpdateChecker()
-    private val smsHistorySync by lazy { SmsHistorySync(applicationContext, db.expenseDao(), repository) }
-    private val modelManager by lazy { com.insightsforgelabs.kharchai.data.ai.ModelManager(applicationContext) }
 
     private val _languageCode = MutableStateFlow("en")
     private val languageCode: StateFlow<String> = _languageCode
@@ -109,14 +104,17 @@ class MainActivity : ComponentActivity() {
     private val _startupError = MutableStateFlow<String?>(null)
     private val startupError: StateFlow<String?> = _startupError
 
+    private val _prefilledNote = MutableStateFlow("")
+    private val prefilledNote: StateFlow<String> = _prefilledNote
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        LogReporter.install(applicationContext)
+        if (BuildConfig.SMS_INGEST_ENABLED) {
+            LogReporter.install(applicationContext)
+        }
         handleUpdateIntent(intent)
         super.onCreate(savedInstanceState)
 
-        // Register the ingest sink so SMS / notification parsing lands in the DB.
-        // Guarded: any DB/native failure surfaces as a visible error screen instead
-        // of a silent crash, so beta testers can report the exact exception.
+        // Register the ingest sink so parsing lands in the DB.
         try {
             IngestBus.sink = repository
         } catch (t: Throwable) {
@@ -150,41 +148,47 @@ class MainActivity : ComponentActivity() {
                 _startupError.value = t.stackTraceToString()
             }
         }
-        // Update notification: check manifest on every start, notify when newer
-        lifecycleScope.launch {
-            try {
-                if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    androidx.core.app.ActivityCompat.requestPermissions(
-                        this@MainActivity,
-                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 42
-                    )
-                }
-                val latest = updateChecker.check()
-                if (latest != null) {
-                    LogReporter.log("info", "update_available", "latest=${latest.versionName}")
-                    UpdateNotifier.notifyIfNewer(applicationContext, latest, BuildConfig.VERSION_NAME)
-                }
-            } catch (_: Exception) { /* ignore */ }
+
+        // Update notification: only in fullSms flavor (requires INTERNET)
+        if (BuildConfig.SMS_INGEST_ENABLED) {
+            lifecycleScope.launch {
+                try {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        androidx.core.app.ActivityCompat.requestPermissions(
+                            this@MainActivity,
+                            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 42
+                        )
+                    }
+                    val updateChecker = UpdateChecker()
+                    val latest = updateChecker.check()
+                    if (latest != null) {
+                        LogReporter.log("info", "update_available", "latest=${latest.versionName}")
+                        UpdateNotifier.notifyIfNewer(applicationContext, latest, BuildConfig.VERSION_NAME)
+                    }
+                } catch (_: Exception) { /* ignore */ }
+            }
         }
 
-        // Seed category rules OUTSIDE Room callbacks — seeding inside onCreate
-        // deadlock-hangs the first DB access on fresh installs.
+        // Seed category rules and sync server rules (network-gated)
         lifecycleScope.launch {
             try {
                 repository.seedCategoryRulesIfNeeded()
-                // Server-driven rules: team tunes categorization in the backend,
-                // devices pick it up here on every start — no APK update needed.
-                val applied = repository.syncServerRules(
-                    java.io.File(applicationContext.filesDir, "rules_version.txt"))
-                if (applied > 0) {
-                    LogReporter.log("info", "rules_sync", "applied=$applied")
-                } else if (applied < 0) {
-                    LogReporter.log("warn", "rules_sync_failed", "server unreachable")
+                if (BuildConfig.SMS_INGEST_ENABLED) {
+                    val applied = repository.syncServerRules(
+                        java.io.File(applicationContext.filesDir, "rules_version.txt"))
+                    if (applied > 0) {
+                        LogReporter.log("info", "rules_sync", "applied=$applied")
+                    } else if (applied < 0) {
+                        LogReporter.log("warn", "rules_sync_failed", "server unreachable")
+                    }
                 }
             } catch (t: Throwable) {
                 _startupError.value = t.stackTraceToString()
             }
         }
+
+        // Handle share-sheet intent on cold start
+        handleShareIntent(intent)
 
         setContent {
             val lang by languageCode.collectAsState()
@@ -197,25 +201,29 @@ class MainActivity : ComponentActivity() {
                 ThemeManager.ThemeMode.DARK -> true
             }
 
-            val permissionLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestPermission()
-            ) { isGranted ->
-                if (isGranted) {
+            // File picker for import (bank statement CSV/TXT)
+            val importLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
                     lifecycleScope.launch {
-                        runSmsSync(strings)
-                    }
-                } else {
-                    Toast.makeText(this@MainActivity, "SMS permission required", Toast.LENGTH_SHORT).show()
-                }
-            }
-
-            val doSyncSmsHistory: () -> Unit = {
-                when (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_SMS)) {
-                    android.content.pm.PackageManager.PERMISSION_GRANTED -> {
-                        lifecycleScope.launch { runSmsSync(strings) }
-                    }
-                    else -> {
-                        permissionLauncher.launch(Manifest.permission.READ_SMS)
+                        try {
+                            val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                            val results = ZeroPermissionIngest.importStatement(content)
+                            var saved = 0
+                            for (result in results) {
+                                val txn = result.parsedTxn
+                                repository.onParsedTxn(txn.copy(smsHash = result.rowHash, source = "import"))
+                                saved++
+                            }
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Imported $saved transactions",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } catch (t: Throwable) {
+                            Toast.makeText(this@MainActivity, "Import failed: ${t.message}", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
@@ -264,9 +272,7 @@ class MainActivity : ComponentActivity() {
                         KharchAINavHost(
                             strings = strings,
                             activationManager = activationManager,
-                            updateChecker = updateChecker,
                             repository = repository,
-                            modelManager = modelManager,
                             summaryFlow = summary,
                             draftsFlow = drafts,
                             expensesFlow = expenses,
@@ -282,7 +288,18 @@ class MainActivity : ComponentActivity() {
                             onRestoreBackup = { restoreLauncher.launch("*/*") },
                             onOpenUrl = { openUrl(it) },
                             showToast = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
-                            onSyncSmsHistory = doSyncSmsHistory
+                            onImportStatement = { importLauncher.launch(arrayOf("text/csv", "text/plain")) },
+                            onHandleShareText = { text ->
+                                lifecycleScope.launch {
+                                    val parsed = ZeroPermissionIngest.parseSharedText(text)
+                                    if (parsed != null) {
+                                        repository.onParsedTxn(parsed.copy(source = "share", smsHash = BankParser.messageHash(null, text)))
+                                        Toast.makeText(this@MainActivity, "Transaction added", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        _prefilledNote.value = text
+                                    }
+                                }
+                            }
                         )
                     }
                     }
@@ -291,34 +308,36 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun runSmsSync(strings: AppStrings) {
-        try {
-            val report = smsHistorySync.syncLastMonths(months = 6)
-            LogReporter.log("info", "sms_sync", "imported=${report.imported} skipped=${report.skipped} failed=${report.failed}")
-            val msg = if (report.imported > 0) {
-                String.format(strings.syncHistoryDone, report.imported)
-            } else {
-                strings.syncHistoryNone
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleUpdateIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun handleShareIntent(intent: android.content.Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+            lifecycleScope.launch {
+                val parsed = ZeroPermissionIngest.parseSharedText(sharedText)
+                if (parsed != null) {
+                    repository.onParsedTxn(parsed.copy(source = "share", smsHash = BankParser.messageHash(null, sharedText)))
+                    Toast.makeText(this@MainActivity, "Transaction added from share", Toast.LENGTH_SHORT).show()
+                } else {
+                    _prefilledNote.value = sharedText
+                    // Navigation happens inside setContent via LaunchedEffect observing prefilledNote
+                }
             }
-            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-        } catch (t: Throwable) {
-            LogReporter.log("error", "sms_sync_failed", "${t.javaClass.simpleName}: ${t.message}")
-            Toast.makeText(this@MainActivity, "Sync failed", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun handleUpdateIntent(intent: android.content.Intent?) {
+        if (!BuildConfig.SMS_INGEST_ENABLED) return
         val url = intent?.getStringExtra(UpdateNotifier.EXTRA_DOWNLOAD_URL) ?: return
         val version = intent.getStringExtra(UpdateNotifier.EXTRA_DOWNLOAD_VERSION) ?: "update"
         intent.removeExtra(UpdateNotifier.EXTRA_DOWNLOAD_URL)
         LogReporter.log("info", "update_tap", version)
         UpdateDownloader.start(applicationContext, url, version)
         Toast.makeText(this, "Downloading update in background…", Toast.LENGTH_SHORT).show()
-    }
-
-    override fun onNewIntent(intent: android.content.Intent) {
-        super.onNewIntent(intent)
-        handleUpdateIntent(intent)
     }
 
     private fun shareCsv() {
@@ -389,9 +408,7 @@ class MainActivity : ComponentActivity() {
 fun KharchAINavHost(
     strings: AppStrings,
     activationManager: ActivationManager,
-    updateChecker: UpdateChecker,
     repository: ExpenseRepository,
-    modelManager: com.insightsforgelabs.kharchai.data.ai.ModelManager,
     summaryFlow: StateFlow<Summary?>,
     draftsFlow: StateFlow<List<ExpenseEntity>>,
     expensesFlow: StateFlow<List<ExpenseEntity>>,
@@ -405,7 +422,8 @@ fun KharchAINavHost(
     onRestoreBackup: () -> Unit,
     onOpenUrl: (String) -> Unit,
     showToast: (String) -> Unit,
-    onSyncSmsHistory: () -> Unit
+    onImportStatement: () -> Unit,
+    onHandleShareText: (String) -> Unit
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
@@ -415,7 +433,7 @@ fun KharchAINavHost(
     val expenses by expensesFlow.collectAsState()
     var activationInvalid by remember { mutableStateOf(false) }
 
-    // Plain briefing: local rules instantly, Kimi backend refreshes when online
+    // Plain briefing: local rules instantly, Kimi backend refreshes when online (fullSms only)
     var briefing by remember { mutableStateOf<List<String>>(emptyList()) }
     var briefingProcessedLabel by remember { mutableStateOf("") }
     LaunchedEffect(summary) {
@@ -425,31 +443,42 @@ fun KharchAINavHost(
             val local = repository.buildLocalBriefing()
             briefing = local
             briefingProcessedLabel = "Processed $now · offline rules"
-            try {
-                val ctx = repository.buildAiContextJson()
-                val remote = com.insightsforgelabs.kharchai.data.remote.ApiClient()
-                    .briefing(LogReporter.deviceId(), BuildConfig.VERSION_NAME, ctx)
-                if (remote != null && remote.isNotEmpty()) {
-                    briefing = remote
-                    briefingProcessedLabel = "Processed $now · Kimi AI"
-                    LogReporter.log("info", "briefing_remote", "points=${remote.size}")
-                } else {
-                    LogReporter.log("warn", "briefing_local", "points=${local.size}")
-                }
-            } catch (_: Exception) { /* offline — keep local briefing */ }
+            if (BuildConfig.SMS_INGEST_ENABLED) {
+                try {
+                    val ctx = repository.buildAiContextJson()
+                    val remote = com.insightsforgelabs.kharchai.data.remote.ApiClient()
+                        .briefing(LogReporter.deviceId(), BuildConfig.VERSION_NAME, ctx)
+                    if (remote != null && remote.isNotEmpty()) {
+                        briefing = remote
+                        briefingProcessedLabel = "Processed $now · Kimi AI"
+                        LogReporter.log("info", "briefing_remote", "points=${remote.size}")
+                    } else {
+                        LogReporter.log("warn", "briefing_local", "points=${local.size}")
+                    }
+                } catch (_: Exception) { /* offline — keep local briefing */ }
+            }
         }
     }
 
     val startDestination = if (isActivated) Screen.Home.route else Screen.Onboarding.route
 
-    // Screen-view + usage analytics: every route change is logged server-side
+    // Screen-view + usage analytics: logged server-side only in fullSms
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    LaunchedEffect(navBackStackEntry) {
-        navBackStackEntry?.destination?.route?.let { route ->
-            LogReporter.log("info", "screen_view", route)
+    val notePrefill by prefilledNote.collectAsState()
+
+    LaunchedEffect(notePrefill) {
+        if (notePrefill.isNotEmpty() && navController.currentDestination?.route != Screen.AddExpense.route) {
+            navController.navigate(Screen.AddExpense.route)
         }
     }
 
+    LaunchedEffect(navBackStackEntry) {
+        navBackStackEntry?.destination?.route?.let { route ->
+            if (BuildConfig.SMS_INGEST_ENABLED) {
+                LogReporter.log("info", "screen_view", route)
+            }
+        }
+    }
 
     NavHost(navController = navController, startDestination = startDestination) {
         composable(Screen.Onboarding.route) {
@@ -469,7 +498,6 @@ fun KharchAINavHost(
                                 popUpTo(Screen.Onboarding.route) { inclusive = true }
                             }
                         } catch (t: Throwable) {
-                            // Surface the failure instead of a silent stuck button
                             kotlinx.coroutines.withContext(Dispatchers.Main) {
                                 android.widget.Toast.makeText(
                                     navController.context,
@@ -514,10 +542,41 @@ fun KharchAINavHost(
                 onNavigateToInsights = { navController.navigate(Screen.Insights.route) },
                 onNavigateToAi = { navController.navigate(Screen.Ai.route) },
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
-                onSyncSmsHistory = onSyncSmsHistory
+                onSyncSmsHistory = { /* SMS sync not available in safe flavor */ },
+                onImportStatement = onImportStatement,
+                onPasteSms = {
+                    val clipboard = androidx.core.content.ContextCompat.getSystemService(
+                        navController.context, android.content.ClipboardManager::class.java
+                    )
+                    val clip = clipboard?.primaryClip
+                    if (clip != null && clip.itemCount > 0) {
+                        val text = clip.getItemAt(0).text?.toString() ?: ""
+                        if (text.isNotBlank()) {
+                            scope.launch {
+                                val parsedList = ZeroPermissionIngest.parseMultiLinePaste(text)
+                                if (parsedList.isNotEmpty()) {
+                                    for (parsed in parsedList) {
+                                        repository.onParsedTxn(parsed.copy(
+                                            source = "paste",
+                                            smsHash = BankParser.messageHash(null, text)
+                                        ))
+                                    }
+                                    showToast("Added ${parsedList.size} transactions from clipboard")
+                                } else {
+                                    showToast("No valid transactions found in clipboard")
+                                }
+                            }
+                        } else {
+                            showToast("Clipboard is empty")
+                        }
+                    } else {
+                        showToast("Clipboard is empty")
+                    }
+                }
             )
         }
         composable(Screen.AddExpense.route) {
+            val notePrefill by prefilledNote.collectAsState()
             AddExpenseScreen(
                 strings = strings,
                 onBack = { navController.popBackStack() },
@@ -536,7 +595,8 @@ fun KharchAINavHost(
                         )
                         navController.popBackStack()
                     }
-                }
+                },
+                prefilledNote = notePrefill
             )
         }
         composable(Screen.Drafts.route) {
@@ -581,18 +641,21 @@ fun KharchAINavHost(
         composable(Screen.Ai.route) {
             AiScreen(
                 strings = strings,
-                modelManager = modelManager,
+                modelManager = com.insightsforgelabs.kharchai.data.ai.ModelManager(navController.context.applicationContext),
                 onBack = { navController.popBackStack() },
                 onAsk = { q ->
-                    // Backend Kimi AI first (connected app); deterministic local rules as offline fallback
-                    val ctx = repository.buildAiContextJson()
-                    val remote = com.insightsforgelabs.kharchai.data.remote.ApiClient()
-                        .chat(LogReporter.deviceId(), BuildConfig.VERSION_NAME, q, ctx)
-                    if (remote != null) {
-                        LogReporter.log("info", "ai_answer_remote", q.take(80))
-                        remote
+                    if (BuildConfig.SMS_INGEST_ENABLED) {
+                        val ctx = repository.buildAiContextJson()
+                        val remote = com.insightsforgelabs.kharchai.data.remote.ApiClient()
+                            .chat(LogReporter.deviceId(), BuildConfig.VERSION_NAME, q, ctx)
+                        if (remote != null) {
+                            LogReporter.log("info", "ai_answer_remote", q.take(80))
+                            remote
+                        } else {
+                            LogReporter.log("warn", "ai_fallback_local", q.take(80))
+                            repository.answerQuestion(q)
+                        }
                     } else {
-                        LogReporter.log("warn", "ai_fallback_local", q.take(80))
                         repository.answerQuestion(q)
                     }
                 }
@@ -612,23 +675,31 @@ fun KharchAINavHost(
                 onBackupEncrypted = { onBackupEncrypted() },
                 onRestoreBackup = { onRestoreBackup() },
                 onCheckUpdates = {
-                    scope.launch {
-                        val latest = updateChecker.check()
-                        if (latest != null) {
-                            onOpenUrl(latest.apkUrl)
-                        } else {
-                            showToast("You're on the latest version")
+                    if (BuildConfig.SMS_INGEST_ENABLED) {
+                        scope.launch {
+                            val updateChecker = UpdateChecker()
+                            val latest = updateChecker.check()
+                            if (latest != null) {
+                                onOpenUrl(latest.apkUrl)
+                            } else {
+                                showToast("You're on the latest version")
+                            }
                         }
+                    } else {
+                        showToast("Updates unavailable in offline flavor")
                     }
                 },
-                onSyncSmsHistory = onSyncSmsHistory,
+                onSyncSmsHistory = { /* no-op in safe flavor */ },
                 onRecategorize = {
                     scope.launch {
                         val n = repository.recategorizeAll()
-                        LogReporter.log("info", "recategorize", "updated=$n")
+                        if (BuildConfig.SMS_INGEST_ENABLED) {
+                            LogReporter.log("info", "recategorize", "updated=$n")
+                        }
                         showToast(String.format(strings.recategorizeDone, n))
                     }
-                }
+                },
+                onImportStatement = onImportStatement
             )
         }
     }

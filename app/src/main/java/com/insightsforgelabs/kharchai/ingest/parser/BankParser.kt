@@ -187,7 +187,7 @@ object BankParser {
         return digest.digest(normalized.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
-    internal fun cleanMerchant(raw: String?): String {
+    fun cleanMerchant(raw: String?): String {
         if (raw.isNullOrBlank()) return "Unknown"
         var m = raw.trim()
         m = m.replace(Regex("(?i)^VPA\\s+"), "")

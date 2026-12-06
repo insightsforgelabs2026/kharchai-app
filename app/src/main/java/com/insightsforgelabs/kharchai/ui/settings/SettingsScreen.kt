@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.insightsforgelabs.kharchai.BuildConfig
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
 import com.insightsforgelabs.kharchai.domain.ThemeManager
 
@@ -53,6 +54,7 @@ fun SettingsScreen(
     onCheckUpdates: () -> Unit,
     onRecategorize: () -> Unit,
     onSyncSmsHistory: () -> Unit,
+    onImportStatement: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showLanguageDialog by remember { mutableStateOf(false) }
@@ -99,18 +101,36 @@ fun SettingsScreen(
                 }
             }
             item {
-                SettingsCard(title = strings.syncHistoryTitle) {
+                SettingsCard(title = "Import bank statement") {
                     Text(
-                        text = strings.syncHistoryDesc,
+                        text = "Import transactions from a CSV or text file.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
                     OutlinedButton(
-                        onClick = onSyncSmsHistory,
+                        onClick = onImportStatement,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(strings.syncHistoryTitle)
+                        Text("Import CSV / TXT")
+                    }
+                }
+            }
+            if (BuildConfig.SMS_INGEST_ENABLED) {
+                item {
+                    SettingsCard(title = strings.syncHistoryTitle) {
+                        Text(
+                            text = strings.syncHistoryDesc,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                        OutlinedButton(
+                            onClick = onSyncSmsHistory,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(strings.syncHistoryTitle)
+                        }
                     }
                 }
             }
