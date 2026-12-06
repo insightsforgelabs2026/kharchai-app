@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kharchai.insightsforgelabs.com/schemas/precomputed_summary.schema.json",
+  "title": "KharchAI precomputed_summary",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "data_revision", "currency", "current_period", "previous_period",
+    "current", "previous", "comparison", "top_categories", "top_merchants", "anomalies"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "data_revision": { "type": "integer", "minimum": 0 },
+    "currency": { "$ref": "#/$defs/currency" },
+    "current_period": { "$ref": "#/$defs/period" },
+    "previous_period": { "$ref": "#/$defs/period" },
+    "current": { "$ref": "#/$defs/totals" },
+    "previous": { "$ref": "#/$defs/totals" },
+    "comparison": { "$ref": "#/$defs/comparison" },
+    "top_categories": {
+      "type": "array", "maxItems": 3,
+      "items": { "$ref": "#/$defs/category" }
+    },
+    "top_merchants": {
+      "type": "array", "maxItems": 3,
+      "items": { "$ref": "#/$defs/merchant" }
+    },
+    "anomalies": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/anomaly" }
+    }
+  },
+  "$defs": {
+    "currency": {
+      "type": "object", "additionalProperties": false,
+      "required": ["code", "symbol", "minor_unit"],
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 3 },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "minor_unit": { "type": "integer", "minimum": 0, "maximum": 6 }
+      }
+    },
+    "period": {
+      "type": "object", "additionalProperties": false,
+      "required": ["start_ts", "end_ts"],
+      "properties": {
+        "start_ts": { "type": "integer" },
+        "end_ts": { "type": "integer" }
+      }
+    },
+    "totals": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "total_spend_minor", "total_spend_display", "total_income_minor",
+        "total_income_display", "net_cash_flow_minor", "net_cash_flow_display",
+        "transaction_count"
+      ],
+      "properties": {
+        "total_spend_minor": { "type": "integer", "minimum": 0 },
+        "total_spend_display": { "type": "string" },
+        "total_income_minor": { "type": "integer", "minimum": 0 },
+        "total_income_display": { "type": "string" },
+        "net_cash_flow_minor": { "type": "integer" },
+        "net_cash_flow_display": { "type": "string" },
+        "transaction_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "delta": {
+      "type": "object", "additionalProperties": false,
+      "required": ["absolute_minor", "absolute_display", "percentage_change", "percentage_display"],
+      "properties": {
+        "absolute_minor": { "type": "integer" },
+        "absolute_display": { "type": "string" },
+        "percentage_change": { "type": ["string", "null"] },
+        "percentage_display": { "type": ["string", "null"] }
+      }
+    },
+    "comparison": {
+      "type": "object", "additionalProperties": false,
+      "required": ["spend", "income", "net_cash_flow"],
+      "properties": {
+        "spend": { "$ref": "#/$defs/delta" },
+        "income": { "$ref": "#/$defs/delta" },
+        "net_cash_flow": { "$ref": "#/$defs/delta" }
+      }
+    },
+    "category": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "name", "tier1_category", "tier2_category", "tier3_subcategory",
+        "spend_minor", "spend_display", "transaction_count"
+      ],
+      "properties": {
+        "name": { "type": "string" },
+        "tier1_category": { "type": "string" },
+        "tier2_category": { "type": "string" },
+        "tier3_subcategory": { "type": "string" },
+        "spend_minor": { "type": "integer", "minimum": 1 },
+        "spend_display": { "type": "string" },
+        "transaction_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "merchant": {
+      "type": "object", "additionalProperties": false,
+      "required": ["merchant_label", "spend_minor", "spend_display", "transaction_count"],
+      "properties": {
+        "merchant_label": { "type": "string" },
+        "spend_minor": { "type": "integer", "minimum": 1 },
+        "spend_display": { "type": "string" },
+        "transaction_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "anomaly": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "entity_type", "name", "current_spend_minor", "current_spend_display",
+        "trailing_four_period_average_minor", "trailing_four_period_average_display",
+        "observed_multiple", "threshold_multiple"
+      ],
+      "properties": {
+        "entity_type": { "enum": ["category", "merchant"] },
+        "name": { "type": "string" },
+        "current_spend_minor": { "type": "integer", "minimum": 1 },
+        "current_spend_display": { "type": "string" },
+        "trailing_four_period_average_minor": { "type": "string" },
+        "trailing_four_period_average_display": { "type": "string" },
+        "observed_multiple": { "type": "string" },
+        "threshold_multiple": { "const": "1.5x" }
+      }
+    }
+  }
+}

@@ -54,3 +54,31 @@ AiScreen shows: explanation copy ("Qwen model, ~400–500 MB, one-time download,
 - Everything must compile conceptually: imports complete, no pseudo-code, no "// rest here".
 - Comments minimal and meaningful. Package structure exactly as above.
 - Do NOT add dependencies beyond the list. Do NOT add network calls beyond UpdateChecker.
+
+## Deterministic financial briefing module
+
+Additive, isolated module under `domain/briefing` plus `data/dao/FinancialAggregationDao.kt` and
+`data/model/FinancialTransactionEntity.kt`. It targets a `financial_transactions` table with the
+exact ledger contract in the entity; it is not registered in the existing v4 database and therefore
+does not change current app behavior or require a migration.
+
+- SQL is parameterized and filters `status = 'SUCCESS'` and `tier1_category != 'Internal Transfer'`
+  before grouping. Amounts are non-negative INTEGER minor units. `direction` is `DEBIT` or `CREDIT`;
+  both period bounds are inclusive.
+- DAO rows cover current, previous, and exactly four trailing periods. Grouping keys are the three
+  category levels and raw merchant name. SQL returns only integer sums/counts.
+- Application code computes totals, net cash flow (income minus spend), absolute deltas, one-decimal
+  percentage changes (null for a zero prior baseline), top three categories/merchants, and anomalies.
+- An anomaly is current spend strictly greater than 1.5 times the trailing four-period arithmetic
+  mean. Missing trailing rows count as zero within the mean; a zero total trailing baseline produces
+  no anomaly. BigDecimal is used for division/comparison; no Double or Float is permitted.
+- `PrecomputedSummary` is the sole LLM input. It contains integer minor units, exact formatted display
+  strings, safe merchant labels, and no SMS text, notes, account identifiers, or raw private merchant
+  names. Private merchants and identifier-like labels are rendered as `Private merchant`.
+- `generateBriefingIfNeeded(summaryJson, forceRefresh)` calls an injected LLM only for a new ledger
+  revision or explicit refresh. Unchanged input returns the cached narrative. LLM failure/offline
+  returns the deterministic fallback. The fallback performs no arithmetic and repeats display values.
+- JSON schema: `docs/precomputed_summary.schema.json`. Runtime prompt:
+  `domain/briefing/RuntimeSystemPrompt.kt`.
+- Tests cover arithmetic, zero baselines, top-three ordering/ties, four-period anomalies, privacy,
+  serialization, LLM gating, and fallback output.
