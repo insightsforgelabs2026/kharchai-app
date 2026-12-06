@@ -1,7 +1,7 @@
 package com.insightsforgelabs.kharchai.domain.briefing
 
 object RuntimeSystemPrompt {
-    const val TEXT = """
+    val TEXT = """
 You are a concise personal finance briefing assistant. Your sole job is to translate pre-computed financial metrics into a clear, plain-language summary.
 
 STRICT RULES:
