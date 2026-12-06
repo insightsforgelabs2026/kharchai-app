@@ -23,11 +23,11 @@ jobs:
       - name: Verify Android SDK
         run: echo "ANDROID_HOME=$ANDROID_HOME" && ls "$ANDROID_HOME/platforms"
 
-      - name: Install apksigner
+      - name: Locate apksigner
         run: |
-          sdkmanager "build-tools;34.0.0" --sdk_root="$ANDROID_HOME"
-          export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH"
-          apksigner --version
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "BUILD_TOOLS_DIR=$BT" >> "$GITHUB_ENV"
+          "$BT/apksigner" --version
 
       - name: Decode release keystore
         run: echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore.jks"
@@ -52,14 +52,12 @@ jobs:
 
       - name: apksigner verify playProtectSafe
         run: |
-          export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH"
-          apksigner verify --verbose --print-certs \
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs \
             app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk
 
       - name: apksigner verify fullSms
         run: |
-          export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH"
-          apksigner verify --verbose --print-certs \
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs \
             app/build/outputs/apk/fullSms/release/app-fullSms-release.apk
 
       - name: Run unit tests (both flavors)
