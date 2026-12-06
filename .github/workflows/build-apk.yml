@@ -78,6 +78,7 @@ jobs:
       - name: Publish APKs to website repo
         run: |
           VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          VC=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
           SAFE_APK="app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk"
           FULL_APK="app/build/outputs/apk/fullSms/release/app-fullSms-release.apk"
           SAFE_NAME="kharchai-playProtectSafe-${VER}-safe.apk"
@@ -91,13 +92,16 @@ jobs:
           cp "$SAFE_APK" "site/apk/$SAFE_NAME"
           cp "$FULL_APK" "site/apk/$FULL_NAME"
 
-          # Update latest.json manifest pointing at the safe APK as primary
+          # Flavor-specific metadata: neither build may ever select the other's APK.
           cat > site/apk/latest.json <<EOF
           {
             "versionName": "${VER}-safe",
-            "safeApkUrl": "apk/$SAFE_NAME",
-            "fullSmsApkUrl": "apk/$FULL_NAME",
+            "versionCode": ${VC},
+            "apkUrl": "https://github.com/insightsforgelabs2026/kharchai-site/raw/main/apk/$SAFE_NAME",
             "flavor": "playProtectSafe",
+            "fullSmsVersionName": "${VER}",
+            "fullSmsVersionCode": ${VC},
+            "fullSmsApkUrl": "https://github.com/insightsforgelabs2026/kharchai-site/raw/main/apk/$FULL_NAME",
             "build": ${{ github.run_number }}
           }
           EOF

@@ -215,7 +215,7 @@ fun SettingsScreen(
             item {
                 SettingsCard(title = strings.version) {
                     Text(
-                        text = versionName,
+                        text = "$versionName (build ${BuildConfig.VERSION_CODE})",
                         style = MaterialTheme.typography.bodyLarge
                     )
                 }

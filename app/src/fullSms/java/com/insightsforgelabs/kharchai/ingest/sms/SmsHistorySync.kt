@@ -21,6 +21,7 @@ private val Context.smsSyncDataStore by preferencesDataStore(name = "sms_sync")
 /** Structured sync outcome — never throws for per-message failures. */
 data class SyncReport(
     val imported: Int,
+    val scanned: Int,
     val skipped: Int,
     val failed: Int
 )
@@ -68,13 +69,15 @@ class SmsHistorySync(
             }
         }
 
-        context.contentResolver.query(
+        val cursor = context.contentResolver.query(
             Telephony.Sms.Inbox.CONTENT_URI,
             arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
             "${Telephony.Sms.DATE} >= ?",
             arrayOf(effectiveStart.toString()),
             "${Telephony.Sms.DATE} ASC"
-        )?.use { cursor ->
+        ) ?: throw IllegalStateException("SMS inbox query returned no cursor")
+        onProgress("Reading SMS history…")
+        cursor.use {
             val idxAddress = cursor.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
             val idxBody = cursor.getColumnIndexOrThrow(Telephony.Sms.BODY)
             val idxDate = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
@@ -172,6 +175,11 @@ class SmsHistorySync(
 
         repository.recordSync(count = importedDates.size)
         onProgress("Sync complete — ${importedDates.size} new transactions")
-        SyncReport(imported = importedDates.size, skipped = skipped, failed = failed)
+        SyncReport(
+            imported = importedDates.size,
+            scanned = processed,
+            skipped = skipped,
+            failed = failed
+        )
     }
 }

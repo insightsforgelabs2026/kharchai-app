@@ -19,8 +19,9 @@ class UpdateChecker {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
                 val body = response.body?.string() ?: return@withContext null
-                val info = json.decodeFromString<LatestInfo>(body)
-                if (info.versionCode > BuildConfig.VERSION_CODE) info else null
+                val manifest = json.decodeFromString<UpdateManifest>(body)
+                val info = manifest.select(BuildConfig.SMS_INGEST_ENABLED)
+                if (info != null && info.versionCode > BuildConfig.VERSION_CODE) info else null
             }
         } catch (e: Exception) {
             null
@@ -29,6 +30,28 @@ class UpdateChecker {
 }
 
 @Serializable
+data class UpdateManifest(
+    val versionName: String,
+    val versionCode: Int,
+    val apkUrl: String,
+    val fullSmsVersionName: String? = null,
+    val fullSmsVersionCode: Int? = null,
+    val fullSmsApkUrl: String? = null
+) {
+    /**
+     * Selects only the artifact built for the installed flavor. In particular,
+     * fullSms must never fall back to the safe package or its applicationId.
+     */
+    fun select(fullSms: Boolean): LatestInfo? {
+        if (!fullSms) return LatestInfo(versionName, versionCode, apkUrl)
+        val name = fullSmsVersionName ?: return null
+        val code = fullSmsVersionCode ?: return null
+        val url = fullSmsApkUrl ?: return null
+        if (name.isBlank() || url.isBlank()) return null
+        return LatestInfo(name, code, url)
+    }
+}
+
 data class LatestInfo(
     val versionName: String,
     val versionCode: Int,

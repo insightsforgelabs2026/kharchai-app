@@ -266,40 +266,7 @@ class MainActivity : ComponentActivity() {
                         StartupErrorScreen(errorText = err)
                     } else {
                         CompositionLocalProvider(LocalAppStrings provides strings) {
-                            val handleSyncSms: () -> Unit = {
-                                val ctx = this@MainActivity
-                                if (!SyncBridge.hasPermission(ctx)) {
-                                    val prefs = ctx.getSharedPreferences("kharchai_sync", MODE_PRIVATE)
-                                    val askedBefore = prefs.getBoolean("sms_perm_asked", false)
-                                    val canShowDialog = androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(ctx, android.Manifest.permission.READ_SMS)
-                                    if (askedBefore && !canShowDialog) {
-                                        // Permanently denied / "don't ask again" — system shows no dialog; open app settings
-                                        try {
-                                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null)))
-                                        } catch (_: Exception) {}
-                                        Toast.makeText(ctx, "Enable SMS permission in Settings, then return and tap Sync", Toast.LENGTH_LONG).show()
-                                    } else {
-                                        prefs.edit().putBoolean("sms_perm_asked", true).apply()
-                                        androidx.core.app.ActivityCompat.requestPermissions(ctx, SyncBridge.requiredPermissions(), 101)
-                                        Toast.makeText(ctx, "Grant SMS permission, then tap Sync again", Toast.LENGTH_SHORT).show()
-                                    }
-                                    LogReporter.log("info", "sync_permission_prompt", "askedBefore=$askedBefore canShowDialog=$canShowDialog")
-                                } else {
-                                    lifecycleScope.launch {
-                                        _syncing.value = true
-                                        try {
-                                            val n = SyncBridge.syncHistory(ctx, repository) { }
-                                            Toast.makeText(
-                                                ctx,
-                                                if (n >= 0) "Sync complete — $n new transactions" else "Sync failed — check SMS permission",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        } finally {
-                                            _syncing.value = false
-                                        }
-                                    }
-                                }
-                            }
+                            val syncSmsAction: () -> Unit = { requestSmsSync() }
                             KharchAINavHost(
                                 strings = strings,
                                 activationManager = activationManager,
@@ -333,11 +300,109 @@ class MainActivity : ComponentActivity() {
                                 },
                                 prefilledNote = prefilledNote,
                                 syncingFlow = syncing,
-                                onSyncSmsHistory = handleSyncSms
+                                onSyncSmsHistory = syncSmsAction
                             )
                         }
                     }
                 }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!BuildConfig.SMS_INGEST_ENABLED || !SyncBridge.hasPermission(this)) return
+        val prefs = getSharedPreferences("kharchai_sync", MODE_PRIVATE)
+        if (!prefs.getBoolean("sms_initial_sync_done", false) && !_syncing.value) {
+            LogReporter.log(
+                "info", "sync_auto_start",
+                "versionCode=${BuildConfig.VERSION_CODE} reason=permission_granted"
+            )
+            startSmsSync()
+        }
+    }
+
+    private fun requestSmsSync() {
+        val granted = SyncBridge.hasPermission(this)
+        LogReporter.log(
+            "info", "sync_tap",
+            "versionCode=${BuildConfig.VERSION_CODE} flavor=fullSms permission=$granted syncing=${_syncing.value}"
+        )
+        if (granted) {
+            startSmsSync()
+            return
+        }
+
+        val prefs = getSharedPreferences("kharchai_sync", MODE_PRIVATE)
+        val askedBefore = prefs.getBoolean("sms_perm_asked", false)
+        val canShowDialog = androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+            this, android.Manifest.permission.READ_SMS
+        )
+        if (askedBefore && !canShowDialog) {
+            try {
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null)
+                    )
+                )
+            } catch (_: Exception) { }
+            Toast.makeText(
+                this,
+                "Enable SMS permission. Sync will start automatically when you return.",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            prefs.edit().putBoolean("sms_perm_asked", true).apply()
+            androidx.core.app.ActivityCompat.requestPermissions(
+                this, SyncBridge.requiredPermissions(), 101
+            )
+            Toast.makeText(
+                this,
+                "Allow SMS access. History sync will start automatically.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        LogReporter.log(
+            "info", "sync_permission_prompt",
+            "versionCode=${BuildConfig.VERSION_CODE} askedBefore=$askedBefore canShowDialog=$canShowDialog"
+        )
+    }
+
+    private fun startSmsSync() {
+        if (!BuildConfig.SMS_INGEST_ENABLED || _syncing.value) return
+        if (!SyncBridge.hasPermission(this)) {
+            LogReporter.log("error", "sync_failed", "start requested without SMS permission")
+            return
+        }
+        Toast.makeText(this, "Reading SMS history…", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            _syncing.value = true
+            try {
+                val n = SyncBridge.syncHistory(this@MainActivity, repository) { }
+                if (n >= 0) {
+                    getSharedPreferences("kharchai_sync", MODE_PRIVATE)
+                        .edit().putBoolean("sms_initial_sync_done", true).apply()
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Sync complete — $n new transactions. Review Drafts, then Home and Insights.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Sync failed. Confirm both SMS permissions are allowed and try again.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            } catch (t: Throwable) {
+                LogReporter.log(
+                    "error", "sync_unhandled",
+                    "${t.javaClass.simpleName}: ${t.message ?: "unknown"}"
+                )
+                Toast.makeText(this@MainActivity, "Sync failed. Please try again.", Toast.LENGTH_LONG).show()
+            } finally {
+                _syncing.value = false
             }
         }
     }
@@ -739,7 +804,16 @@ fun KharchAINavHost(
                         scope.launch {
                             val updateChecker = UpdateChecker()
                             val latest = updateChecker.check()
-                            if (latest != null) { onOpenUrl(latest.apkUrl) } else { showToast("You're on the latest version") }
+                            if (latest != null) {
+                                LogReporter.log(
+                                    "info", "update_selected",
+                                    "versionCode=${BuildConfig.VERSION_CODE} flavor=fullSms latest=${latest.versionName} latestCode=${latest.versionCode}"
+                                )
+                                UpdateDownloader.start(applicationContext, latest.apkUrl, latest.versionName)
+                                showToast("Downloading the fullSms update in the background…")
+                            } else {
+                                showToast("You're on the latest fullSms version")
+                            }
                         }
                     } else {
                         showToast("Updates unavailable in offline flavor")

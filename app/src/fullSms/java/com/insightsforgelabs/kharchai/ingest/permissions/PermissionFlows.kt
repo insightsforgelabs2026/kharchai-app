@@ -12,9 +12,10 @@ import androidx.core.content.ContextCompat
 object PermissionFlows {
 
     fun hasSmsPermission(context: Context): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context, Manifest.permission.RECEIVE_SMS
-        ) == PackageManager.PERMISSION_GRANTED
+        // RECEIVE_SMS alone cannot read the inbox. History sync requires both.
+        return listOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS).all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
     }
 
     fun hasNotificationListenerPermission(context: Context): Boolean {
@@ -28,13 +29,8 @@ object PermissionFlows {
         context.startActivity(intent)
     }
 
-    fun smsPermissionsArray(): Array<String> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
-        } else {
-            arrayOf(Manifest.permission.RECEIVE_SMS)
-        }
-    }
+    fun smsPermissionsArray(): Array<String> =
+        arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
 
     fun hasPostNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

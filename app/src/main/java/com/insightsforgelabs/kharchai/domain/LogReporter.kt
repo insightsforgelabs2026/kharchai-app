@@ -30,7 +30,7 @@ object LogReporter {
             log("error", "crash", "${throwable.javaClass.simpleName}: ${throwable.message}")
             previous?.uncaughtException(thread, throwable)
         }
-        log("info", "app_start", "version=${BuildConfig.VERSION_NAME}")
+        log("info", "app_start", "version=${BuildConfig.VERSION_NAME} versionCode=${BuildConfig.VERSION_CODE} flavor=${if (BuildConfig.SMS_INGEST_ENABLED) "fullSms" else "playProtectSafe"}")
     }
 
     fun log(level: String, event: String, detail: String) {
