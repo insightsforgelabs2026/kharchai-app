@@ -37,7 +37,16 @@ object RuleMatcher {
 
         return matches
             .sortedWith(compareByDescending<CategoryRuleEntity> { it.priority }
-                .thenByDescending { it.merchantKeyword.length })
+                .thenByDescending { it.merchantKeyword.length }
+                .thenByDescending { matchTypeRank(it.matchType) })
             .firstOrNull()?.category ?: "Uncategorized"
+    }
+
+    private fun matchTypeRank(type: String): Int = when (type.uppercase()) {
+        "EXACT" -> 4
+        "KEYWORD" -> 3
+        "REGEX" -> 2
+        "SENDER" -> 1
+        else -> 0
     }
 }

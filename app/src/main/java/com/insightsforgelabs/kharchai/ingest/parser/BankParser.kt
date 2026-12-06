@@ -100,7 +100,7 @@ object BankParser {
         return dltSender.matcher(s).matches() && finTokens.any { s.contains(it) }
     }
 
-    private val creditWords = Pattern.compile("(?i)\\b(credit|credited|received|refund|deposited)\\b")
+    private val creditWords = Pattern.compile("(?i)\\b(credit(?!\\s+card)|credited|received|refund|deposited)\\b")
     private val debitWords = Pattern.compile("(?i)\\b(debited|debit|spent|paid|sent|purchase|txn|withdrawn)\\b")
     private val accountHintPat = Pattern.compile("(?i)(?:A/c|acct?|card)\\s*(?:no\\.?\\s*)?((?:XX|xX|\\*\\*)?\\*?\\*?\\s*[0-9Xx]{3,6})")
 

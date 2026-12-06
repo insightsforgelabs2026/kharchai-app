@@ -51,21 +51,23 @@ object ZeroPermissionIngest {
         val lines = content.lines().map { it.trim() }.filter { it.isNotBlank() }
         if (lines.isEmpty()) return emptyList()
 
-        val results = mutableListOf<CsvRowParseResult>()
-
-        // Detect if first line is a header
+        // Detect if first line is a header (word-boundary matching to avoid false
+        // positives like "debited" matching "debit" or "update" matching "date").
         val firstLower = lines.first().lowercase()
-        val hasHeader = firstLower.contains("date") ||
-                firstLower.contains("narration") ||
-                firstLower.contains("description") ||
-                firstLower.contains("particulars") ||
-                firstLower.contains("debit") ||
-                firstLower.contains("credit")
+        val headerWords = listOf("date", "narration", "description", "particulars", "debit", "credit")
+        val hasHeader = headerWords.any { word ->
+            Regex("\\b$word\\b").containsMatchIn(firstLower)
+        }
+
+        val headerParts = if (hasHeader) splitCsvLine(lines.first()) else emptyList()
+        val debitIdx = headerParts.indexOfFirst { it.lowercase() == "debit" }
+        val creditIdx = headerParts.indexOfFirst { it.lowercase() == "credit" }
 
         val dataLines = if (hasHeader) lines.drop(1) else lines
 
+        val results = mutableListOf<CsvRowParseResult>()
         for (line in dataLines) {
-            val result = parseStatementLine(line)
+            val result = parseStatementLine(line, debitIdx, creditIdx)
             if (result != null) results.add(result)
         }
 
@@ -78,7 +80,7 @@ object ZeroPermissionIngest {
         val occurredAt: Long
     )
 
-    private fun parseStatementLine(line: String): CsvRowParseResult? {
+    private fun parseStatementLine(line: String, debitIdx: Int = -1, creditIdx: Int = -1): CsvRowParseResult? {
         val parts = splitCsvLine(line)
         if (parts.size < 3) return null
 
@@ -88,17 +90,35 @@ object ZeroPermissionIngest {
         var creditAmount: Long? = null
         var dateStr: String? = null
 
-        for (part in parts) {
+        for ((index, part) in parts.withIndex()) {
+            if (part.isBlank()) continue
             val lower = part.lowercase()
             when {
                 // Date detection: dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd
                 part.matches(Regex("\\d{1,4}[/-]\\d{1,2}[/-]\\d{1,4}")) -> {
                     dateStr = part
                 }
-                // Debit amount (positive number, not starting with -)
-                debitAmount == null && part.matches(Regex("[0-9,]+(\\.[0-9]{1,2})?")) -> {
+                // Debit/Credit amount (positive number, not starting with -)
+                part.matches(Regex("[0-9,]+(\\.[0-9]{1,2})?")) -> {
                     val amt = parseAmount(part)
-                    if (amt != null && amt > 0) debitAmount = amt
+                    if (amt != null && amt > 0) {
+                        if (debitIdx >= 0 && creditIdx >= 0) {
+                            // Header present: use column indices
+                            when (index) {
+                                debitIdx -> debitAmount = amt
+                                creditIdx -> creditAmount = amt
+                                else -> {
+                                    // Fallback for unmapped numeric columns
+                                    if (debitAmount == null) debitAmount = amt
+                                    else if (creditAmount == null) creditAmount = amt
+                                }
+                            }
+                        } else {
+                            // No header: first numeric is debit, second is credit
+                            if (debitAmount == null) debitAmount = amt
+                            else if (creditAmount == null) creditAmount = amt
+                        }
+                    }
                 }
                 // Credit amount (number in parentheses or with CR suffix)
                 creditAmount == null && (part.startsWith("(") && part.endsWith(")") ||
@@ -116,7 +136,6 @@ object ZeroPermissionIngest {
             }
         }
 
-        // If we found both debit and credit in same row, prefer debit (expense)
         val amountPaise = debitAmount ?: creditAmount ?: return null
         val direction = if (debitAmount != null) Direction.DEBIT else Direction.CREDIT
         val narrationText = narration ?: return null
@@ -138,6 +157,8 @@ object ZeroPermissionIngest {
     /**
      * Splits a CSV line respecting double-quoted fields.
      * Falls back to tab or multi-space split if no commas present.
+     * Preserves empty fields for comma-delimited lines so that blank
+     * debit/credit columns are not lost.
      */
     internal fun splitCsvLine(line: String): List<String> {
         if ("," !in line) {
@@ -160,7 +181,7 @@ object ZeroPermissionIngest {
             i++
         }
         result.add(sb.toString().trim())
-        return result.map { it.trim('"') }.filter { it.isNotBlank() }
+        return result.map { it.trim('"') }
     }
 
     private fun parseAmount(str: String): Long? {
