@@ -189,9 +189,9 @@ class DeterministicFinancialAggregatorTest {
             merchantIsPrivate = private,
             spendMinor = spend,
             incomeMinor = income,
-            transactionCount = (if (spend > 0) 1 else 0) + (if (income > 0) 1 else 0),
-            spendTransactionCount = if (spend > 0) 1 else 0,
-            incomeTransactionCount = if (income > 0) 1 else 0
+            transactionCount = (if (spend > 0) 1L else 0L) + (if (income > 0) 1L else 0L),
+            spendTransactionCount = if (spend > 0) 1L else 0L,
+            incomeTransactionCount = if (income > 0) 1L else 0L
         )
     }
 }
