@@ -32,6 +32,18 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE profileId = :profileId ORDER BY occurredAt DESC")
     fun observeByProfile(profileId: Long): Flow<List<ExpenseEntity>>
 
+    @Query("SELECT * FROM expenses WHERE accountId = :accountId ORDER BY occurredAt DESC")
+    fun observeByAccount(accountId: Long): Flow<List<ExpenseEntity>>
+
+    @Query("SELECT * FROM expenses WHERE paymentMode = :mode ORDER BY occurredAt DESC")
+    suspend fun getByPaymentMode(mode: String): List<ExpenseEntity>
+
+    @Query("UPDATE expenses SET accountId = :accountId WHERE id = :id")
+    suspend fun setAccount(id: Long, accountId: Long?)
+
+    @Query("UPDATE expenses SET paymentMode = :mode WHERE id = :id")
+    suspend fun setPaymentMode(id: Long, mode: String)
+
     @Query("SELECT * FROM expenses WHERE isDraft = 1 ORDER BY occurredAt DESC")
     fun observeDrafts(): Flow<List<ExpenseEntity>>
 

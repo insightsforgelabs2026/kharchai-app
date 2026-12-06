@@ -11,14 +11,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,11 +43,6 @@ import com.insightsforgelabs.kharchai.data.repo.Summary
 import java.text.NumberFormat
 import java.util.Locale
 
-/**
- * Home = plain briefing. The deterministic engine + Kimi condense spending into a few
- * points ("where money is going, what to do"). Details live on the back screens
- * (History, Insights) — Home stays a briefing, not a dashboard.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -51,12 +51,16 @@ fun HomeScreen(
     briefingPoints: List<String>,
     monthLabel: String,
     processedLabel: String,
+    syncLabel: String,
+    isSyncing: Boolean,
     onAddExpense: () -> Unit,
     onNavigateToDrafts: () -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToInsights: () -> Unit,
     onNavigateToAi: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToAccounts: () -> Unit,
+    onNavigateToPlanned: () -> Unit,
     onSyncSmsHistory: () -> Unit,
     onImportStatement: () -> Unit,
     onPasteSms: () -> Unit,
@@ -80,13 +84,10 @@ fun HomeScreen(
         }
     ) { innerPadding ->
         LazyColumn(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier = modifier.fillMaxSize().padding(innerPadding),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Compact total — context for the briefing, not the star of the screen
             item {
                 MonthTotalCard(
                     strings = strings,
@@ -97,13 +98,18 @@ fun HomeScreen(
                 )
             }
 
-            // The briefing — plain points, one insight + one action each
+            // Account chips + quick nav
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = false, onClick = onNavigateToAccounts, label = { Text("Accounts") })
+                    FilterChip(selected = false, onClick = onNavigateToPlanned, label = { Text("Planned") })
+                }
+            }
+
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Text(
@@ -129,65 +135,68 @@ fun HomeScreen(
                 }
             }
 
-            // Navigation to details — back screens for users who want more
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedButton(onClick = onNavigateToDrafts, modifier = Modifier.weight(1f)) {
-                        Text(strings.drafts)
-                    }
-                    OutlinedButton(onClick = onNavigateToHistory, modifier = Modifier.weight(1f)) {
-                        Text(strings.historyTitle)
-                    }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = onNavigateToDrafts, modifier = Modifier.weight(1f)) { Text(strings.drafts) }
+                    OutlinedButton(onClick = onNavigateToHistory, modifier = Modifier.weight(1f)) { Text(strings.historyTitle) }
                 }
             }
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedButton(onClick = onNavigateToInsights, modifier = Modifier.weight(1f)) {
-                        Text(strings.insights)
-                    }
-                    OutlinedButton(onClick = onNavigateToAi, modifier = Modifier.weight(1f)) {
-                        Text(strings.askAi)
-                    }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = onNavigateToInsights, modifier = Modifier.weight(1f)) { Text(strings.insights) }
+                    OutlinedButton(onClick = onNavigateToAi, modifier = Modifier.weight(1f)) { Text(strings.askAi) }
                 }
             }
 
-            // Zero-permission ingestion actions
+            // Sync action
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(
-                        onClick = onPasteSms,
+                        onClick = onSyncSmsHistory,
+                        enabled = !isSyncing && BuildConfig.SMS_INGEST_ENABLED,
                         modifier = Modifier.weight(1f)
                     ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(modifier = Modifier.width(16.dp).height(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Syncing…")
+                        } else {
+                            Icon(Icons.Default.Sync, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sync")
+                        }
+                    }
+                    OutlinedButton(onClick = onPasteSms, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Default.ContentPaste, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Paste SMS")
+                        Text("Paste")
                     }
-                    OutlinedButton(
-                        onClick = onImportStatement,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.UploadFile, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Import CSV")
-                    }
+                }
+            }
+            item {
+                OutlinedButton(onClick = onImportStatement, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.UploadFile, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Import CSV")
+                }
+            }
+
+            // Sync footer
+            if (syncLabel.isNotBlank()) {
+                item {
+                    Text(
+                        text = syncLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
                 }
             }
 
             if (summary == null || summary.totalThisMonthPaise == 0L) {
                 item {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         if (BuildConfig.SMS_INGEST_ENABLED) {
@@ -206,16 +215,10 @@ fun HomeScreen(
 private fun MonthTotalCard(strings: AppStrings, label: String, totalPaise: Long, incomePaise: Long, runwayPaise: Long) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer
-        )
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
+            Text(text = label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = formatRupees(totalPaise),

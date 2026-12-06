@@ -20,5 +20,8 @@ data class ExpenseEntity(
     @ColumnInfo(defaultValue = "")
     val smsHash: String = "", // SHA-256 of sender+body — bulletproof dedupe across SMS + notification paths
     @ColumnInfo(defaultValue = "EXPENSE")
-    val txnType: String = "EXPENSE" // EXPENSE, INCOME, REFUND, TRANSFER
+    val txnType: String = "EXPENSE", // EXPENSE, INCOME, REFUND, TRANSFER
+    @ColumnInfo(defaultValue = "UNKNOWN")
+    val paymentMode: String = "UNKNOWN", // UPI, CREDIT_CARD, DEBIT_CARD, NEFT, IMPS, ATM, NETBANKING, UNKNOWN
+    val accountId: Long? = null
 )

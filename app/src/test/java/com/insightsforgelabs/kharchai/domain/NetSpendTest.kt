@@ -86,4 +86,19 @@ class NetSpendTest {
         )
         assertEquals(10000L, NetSpend.computeNetSpend(expenses))
     }
+
+    @Test
+    fun `account-wise runway filters by accountId then computes`() {
+        val account1Expenses = listOf(
+            ExpenseEntity(amountPaise = 100_000_00, category = "Income", note = "salary", source = "sms", occurredAt = 0, profileId = 1, txnType = "INCOME", accountId = 1),
+            ExpenseEntity(amountPaise = 30_000_00, category = "EMI", note = "emi", source = "sms", occurredAt = 0, profileId = 1, accountId = 1),
+            ExpenseEntity(amountPaise = 10_000_00, category = "Food", note = "swiggy", source = "sms", occurredAt = 0, profileId = 1, accountId = 1)
+        )
+        val account2Expenses = listOf(
+            ExpenseEntity(amountPaise = 50_000_00, category = "Income", note = "freelance", source = "sms", occurredAt = 0, profileId = 1, txnType = "INCOME", accountId = 2),
+            ExpenseEntity(amountPaise = 20_000_00, category = "Business", note = "gst", source = "sms", occurredAt = 0, profileId = 1, accountId = 2)
+        )
+        assertEquals(60_000_00L, NetSpend.computeRunway(account1Expenses)) // 1L - 30k - 10k = 60k
+        assertEquals(30_000_00L, NetSpend.computeRunway(account2Expenses)) // 50k - 20k = 30k
+    }
 }

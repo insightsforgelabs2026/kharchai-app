@@ -9,7 +9,7 @@ import com.insightsforgelabs.kharchai.data.dao.ExpenseDao
 import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
 import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
 import com.insightsforgelabs.kharchai.ingest.parser.BankParser
-import com.insightsforgelabs.kharchai.ingest.parser.Direction
+import com.insightsforgelabs.kharchai.ingest.parser.SignalType
 import com.insightsforgelabs.kharchai.ingest.parser.TxnType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -89,6 +89,13 @@ class SmsHistorySync(
                     val parsed = BankParser.parse(address, body)
                     if (parsed == null) { skipped++; continue }
 
+                    // Route signals through repository (upcoming/failed/lifecycle)
+                    if (parsed.signalType != SignalType.NONE) {
+                        repository.onParsedTxn(parsed.copy(smsHash = hash, source = "sms"))
+                        importedDates.add(date)
+                        continue
+                    }
+
                     val note = buildString {
                         append("${parsed.bank}: ${parsed.merchant}")
                         parsed.accountHint?.let { append(" · A/c $it") }
@@ -115,6 +122,18 @@ class SmsHistorySync(
                         txnType = TxnType.TRANSFER
                     }
 
+                    // Resolve account from hint
+                    val accountId = parsed.accountHint?.let { hint ->
+                        repository.resolveOrCreateAccount(hint, parsed.bank)
+                    }
+
+                    // Store balance snapshot if present
+                    parsed.balancePaise?.let { balance ->
+                        accountId?.let { acctId ->
+                            repository.insertBalanceSnapshot(acctId, balance, date)
+                        }
+                    }
+
                     batch.add(
                         ExpenseEntity(
                             amountPaise = parsed.amountPaise,
@@ -125,7 +144,9 @@ class SmsHistorySync(
                             profileId = 1L,
                             isDraft = true,
                             smsHash = hash,
-                            txnType = txnType.name
+                            txnType = txnType.name,
+                            paymentMode = parsed.paymentMode.name,
+                            accountId = accountId
                         )
                     )
                     importedDates.add(date)
@@ -143,6 +164,7 @@ class SmsHistorySync(
             }
         }
 
+        repository.recordSync(count = importedDates.size)
         SyncReport(imported = importedDates.size, skipped = skipped, failed = failed)
     }
 }

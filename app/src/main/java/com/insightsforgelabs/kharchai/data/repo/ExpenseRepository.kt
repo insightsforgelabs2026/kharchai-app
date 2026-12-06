@@ -1,17 +1,39 @@
 package com.insightsforgelabs.kharchai.data.repo
 
 import android.content.Context
+import com.insightsforgelabs.kharchai.data.dao.AccountDao
+import com.insightsforgelabs.kharchai.data.dao.BalanceSnapshotDao
 import com.insightsforgelabs.kharchai.data.dao.CategoryRuleDao
 import com.insightsforgelabs.kharchai.data.dao.ExpenseDao
+import com.insightsforgelabs.kharchai.data.dao.FailedPaymentEventDao
 import com.insightsforgelabs.kharchai.data.dao.ProfileDao
+import com.insightsforgelabs.kharchai.data.dao.UpcomingPaymentDao
+import com.insightsforgelabs.kharchai.data.model.AccountEntity
+import com.insightsforgelabs.kharchai.data.model.AccountType
+import com.insightsforgelabs.kharchai.data.model.BalanceSnapshotEntity
 import com.insightsforgelabs.kharchai.data.model.CategoryRuleEntity
 import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
+import com.insightsforgelabs.kharchai.data.model.FailedPaymentEventEntity
+import com.insightsforgelabs.kharchai.data.model.UpcomingPaymentEntity
+import com.insightsforgelabs.kharchai.data.model.UpcomingSource
+import com.insightsforgelabs.kharchai.data.model.UpcomingState
+import com.insightsforgelabs.kharchai.domain.AccountClassifier
+import com.insightsforgelabs.kharchai.domain.FailedPayTracker
 import com.insightsforgelabs.kharchai.domain.LogReporter
 import com.insightsforgelabs.kharchai.domain.MerchantNormalizer
 import com.insightsforgelabs.kharchai.domain.NetSpend
+import com.insightsforgelabs.kharchai.domain.RecurringDetector
 import com.insightsforgelabs.kharchai.domain.RuleMatcher
+import com.insightsforgelabs.kharchai.domain.SalaryProfiler
+import com.insightsforgelabs.kharchai.domain.SyncStateStore
+import com.insightsforgelabs.kharchai.domain.TaskRunner
+import com.insightsforgelabs.kharchai.domain.UpcomingLifecycle
+import com.insightsforgelabs.kharchai.ingest.parser.BankParser
+import com.insightsforgelabs.kharchai.ingest.parser.CreditCategory
 import com.insightsforgelabs.kharchai.ingest.parser.IngestSink
 import com.insightsforgelabs.kharchai.ingest.parser.ParsedTxn
+import com.insightsforgelabs.kharchai.ingest.parser.PaymentMode
+import com.insightsforgelabs.kharchai.ingest.parser.SignalType
 import com.insightsforgelabs.kharchai.ingest.parser.TxnType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +53,10 @@ class ExpenseRepository(
     private val expenseDao: ExpenseDao,
     private val profileDao: ProfileDao,
     private val categoryRuleDao: CategoryRuleDao,
+    private val accountDao: AccountDao,
+    private val upcomingPaymentDao: UpcomingPaymentDao,
+    private val failedPaymentEventDao: FailedPaymentEventDao,
+    private val balanceSnapshotDao: BalanceSnapshotDao,
     private val context: Context,
     private val ingestScope: CoroutineScope
 ) : IngestSink {
@@ -55,6 +81,32 @@ class ExpenseRepository(
         return expenseDao.observeDrafts()
     }
 
+    fun observeAccounts(): Flow<List<AccountEntity>> = accountDao.observeAll()
+    fun observeUpcomingActive(): Flow<List<UpcomingPaymentEntity>> = upcomingPaymentDao.observeActive()
+    fun observeFailedOpen(): Flow<List<FailedPaymentEventEntity>> = failedPaymentEventDao.observeOpen()
+
+    suspend fun getAccount(id: Long): AccountEntity? = accountDao.getById(id)
+    suspend fun updateAccountType(id: Long, type: AccountType) = accountDao.setAccountType(id, type.name)
+
+    suspend fun getUpcomingCount(accountId: Long): Int = upcomingPaymentDao.countActiveByAccount(accountId)
+    suspend fun getFailedCount(accountId: Long): Int = failedPaymentEventDao.countOpenByAccount(accountId)
+    suspend fun getLatestBalance(accountId: Long) = balanceSnapshotDao.getLatest(accountId)
+    suspend fun setUpcomingState(id: Long, state: String) = upcomingPaymentDao.setState(id, state)
+
+    suspend fun resolveOrCreateAccount(hint: String, bank: String): Long? {
+        val existing = accountDao.getByHint(hint)
+        return if (existing != null) {
+            accountDao.touch(existing.id)
+            existing.id
+        } else {
+            accountDao.insert(AccountEntity(label = "$bank $hint", bank = bank, hint = hint))
+        }
+    }
+
+    suspend fun insertBalanceSnapshot(accountId: Long, balancePaise: Long, ts: Long = System.currentTimeMillis()) {
+        balanceSnapshotDao.insert(BalanceSnapshotEntity(accountId = accountId, balancePaise = balancePaise, ts = ts))
+    }
+
     suspend fun monthlyCategoryTotals(monthsBack: Int = 3): Map<String, Map<String, Long>> = withContext(Dispatchers.Default) {
         val expenses = expenseDao.observeByProfile(1L).first()
         val now = Calendar.getInstance()
@@ -70,12 +122,10 @@ class ExpenseRepository(
                 val cal = Calendar.getInstance().apply { timeInMillis = it.occurredAt }
                 cal.get(Calendar.MONTH) == m && cal.get(Calendar.YEAR) == y
             }
-            // Net spending: exclude INCOME/TRANSFER, subtract REFUND
             val spendExpenses = NetSpend.filterForSpend(monthExpenses)
             val refundAmount = NetSpend.refundsOnly(monthExpenses).sumOf { it.amountPaise }
             val totals = spendExpenses.groupBy { it.category }.mapValues { it.value.sumOf { e -> e.amountPaise } }
                 .toMutableMap()
-            // If there are refunds, show them as negative in "Refunds" pseudo-category
             if (refundAmount > 0) {
                 totals["Refunds"] = -refundAmount
             }
@@ -88,11 +138,11 @@ class ExpenseRepository(
         val expenses = expenseDao.observeByProfile(profileId).first()
         val file = File(context.getExternalFilesDir(null), "kharchai_export_${profileId}_${System.currentTimeMillis()}.csv")
         file.bufferedWriter().use { writer ->
-            writer.write("ID,Amount (Rs),Category,Note,Source,Date,TxnType\n")
+            writer.write("ID,Amount (Rs),Category,Note,Source,Date,TxnType,PaymentMode,AccountId\n")
             expenses.forEach { e ->
                 val amount = e.amountPaise / 100.0
                 val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(e.occurredAt))
-                writer.write("${e.id},$amount,${e.category},${e.note},${e.source},$date,${e.txnType}\n")
+                writer.write("${e.id},$amount,${e.category},${e.note},${e.source},$date,${e.txnType},${e.paymentMode},${e.accountId ?: ""}\n")
             }
         }
         file
@@ -101,6 +151,12 @@ class ExpenseRepository(
     fun observeSummary(profileId: Long): Flow<Summary> = flow {
         val expenses = expenseDao.observeByProfile(profileId).first()
         emit(computeSummary(expenses))
+    }.flowOn(Dispatchers.Default)
+
+    fun observeSummaryForAccount(accountId: Long): Flow<Summary> = flow {
+        val all = expenseDao.observeByProfile(1L).first()
+        val filtered = all.filter { it.accountId == accountId }
+        emit(computeSummary(filtered))
     }.flowOn(Dispatchers.Default)
 
     private fun computeSummary(allExpenses: List<ExpenseEntity>): Summary {
@@ -147,86 +203,416 @@ class ExpenseRepository(
         )
     }
 
-    // ---------- Deterministic Q&A engine (powers Ask AI until the GGUF runtime ships) ----------
+    // ---------- IngestSink — the central pipeline ----------
 
-    private val monthNames = listOf(
-        "january", "february", "march", "april", "may", "june",
-        "july", "august", "september", "october", "november", "december"
-    )
+    override fun onParsedTxn(txn: ParsedTxn) {
+        ingestScope.launch(Dispatchers.IO) {
+            seedCategoryRulesIfNeeded()
 
-    /**
-     * Answers plain-language money questions from the local database.
-     * Deterministic and fully offline — same contract as the rest of the rules engine.
-     */
-    suspend fun answerQuestion(rawQuery: String): String = withContext(Dispatchers.Default) {
-        val q = rawQuery.lowercase().trim()
-        val all = expenseDao.observeByProfile(1L).first()
-        val expenses = NetSpend.filterForSpend(all)
-        val now = Calendar.getInstance()
-
-        // Resolve target month: named month, "last month", or current month
-        val namedMonth = monthNames.indexOfFirst { it in q }
-        val targetCal = Calendar.getInstance()
-        when {
-            namedMonth >= 0 -> targetCal.set(Calendar.MONTH, namedMonth)
-            "last month" in q -> targetCal.add(Calendar.MONTH, -1)
-        }
-        val tm = targetCal.get(Calendar.MONTH)
-        val ty = targetCal.get(Calendar.YEAR)
-        val monthLabel = "${monthNames[tm].replaceFirstChar { it.uppercase() }} $ty"
-
-        fun inTargetMonth(e: ExpenseEntity): Boolean {
-            val c = Calendar.getInstance().apply { timeInMillis = e.occurredAt }
-            return c.get(Calendar.MONTH) == tm && c.get(Calendar.YEAR) == ty
-        }
-        fun inr(paise: Long) = "₹" + java.text.NumberFormat.getInstance(java.util.Locale("en", "IN"))
-            .format(paise / 100.0)
-
-        val monthExpenses = expenses.filter { inTargetMonth(it) }
-        val monthIncome = NetSpend.incomeOnly(all).filter { inTargetMonth(it) }.sumOf { it.amountPaise }
-
-        when {
-            "income" in q || "credited" in q || "salary" in q ->
-                "Your income in $monthLabel was ${inr(monthIncome)}."
-
-            "forecast" in q || "next month" in q -> {
-                val f = computeForecast(expenses, now.get(Calendar.MONTH), now.get(Calendar.YEAR))
-                "Based on your recent pattern, next month looks like about ${inr(f)}."
+            // Handle signals first (they NEVER enter the ledger)
+            when (txn.signalType) {
+                SignalType.UPCOMING -> {
+                    handleUpcomingSignal(txn)
+                    return@launch
+                }
+                SignalType.FAILED -> {
+                    handleFailedSignal(txn)
+                    return@launch
+                }
+                SignalType.LIFECYCLE_COMPLETE -> {
+                    handleLifecycleComplete(txn)
+                    return@launch
+                }
+                SignalType.LIFECYCLE_CANCEL -> {
+                    handleLifecycleCancel(txn)
+                    return@launch
+                }
+                else -> { /* normal transaction */ }
             }
 
-            "top" in q || "highest" in q || "most" in q && "expense" !in q -> {
-                val byCat = monthExpenses.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.amountPaise } }
-                val top = byCat.maxByOrNull { it.value }
-                if (top == null) "No expenses recorded in $monthLabel."
-                else "Your biggest category in $monthLabel was ${top.key} at ${inr(top.value)}."
-            }
+            // Hash dedupe
+            if (txn.smsHash.isNotEmpty() && expenseDao.existsBySmsHash(txn.smsHash)) return@launch
 
-            "biggest expense" in q || "largest expense" in q -> {
-                val big = monthExpenses.maxByOrNull { it.amountPaise }
-                if (big == null) "No expenses recorded in $monthLabel."
-                else "Your biggest single expense in $monthLabel was ${inr(big.amountPaise)} — ${big.note}."
-            }
+            // Resolve or create account
+            val accountId = txn.accountHint?.let { resolveAccount(it, txn.bank) }
 
-            "how much" in q || "total" in q || "spend" in q || "spent" in q -> {
-                // "how much on X" -> filter by keyword; otherwise month total
-                val stop = setOf("how", "much", "did", "i", "spend", "spent", "on", "in", "the", "a",
-                    "this", "last", "month", "total", "what", "was", "my", "for", "at", "of") + monthNames.toSet()
-                val keyword = q.split(Regex("[^a-z]+")).filter { it.isNotBlank() && it !in stop }
-                    .joinToString(" ")
-                if (keyword.isBlank()) {
-                    "You spent ${inr(NetSpend.computeNetSpend(monthExpenses))} in $monthLabel."
-                } else {
-                    val hits = monthExpenses.filter {
-                        it.note.lowercase().contains(keyword) || it.category.lowercase().contains(keyword)
-                    }
-                    if (hits.isEmpty()) "No expenses matching \"$keyword\" in $monthLabel."
-                    else "You spent ${inr(NetSpend.computeNetSpend(hits))} on $keyword in $monthLabel across ${hits.size} transaction(s)."
+            // Balance snapshot
+            txn.balancePaise?.let { balance ->
+                accountId?.let { acctId ->
+                    balanceSnapshotDao.insert(BalanceSnapshotEntity(accountId = acctId, balancePaise = balance))
+                    accountDao.touch(acctId)
                 }
             }
 
-            else -> "I can answer things like: \"How much on Swiggy in November?\", \"Top category last month\", \"Biggest expense\", \"Income this month\", \"Forecast\"."
+            val note = buildString {
+                append("${txn.bank}: ${txn.merchant}")
+                txn.accountHint?.let { append(" · A/c $it") }
+            }
+
+            var category = when (txn.txnType) {
+                TxnType.INCOME -> when (txn.creditCategory) {
+                    CreditCategory.SALARY -> "Income"
+                    CreditCategory.REFUND -> categorize(note, txn.merchant)
+                    CreditCategory.TRANSFER_IN -> "Transfer"
+                    else -> "Income"
+                }
+                TxnType.REFUND -> categorize(note, txn.merchant)
+                TxnType.TRANSFER -> "Transfer"
+                else -> categorize(note, txn.merchant)
+            }
+
+            // Business family override for current accounts
+            BankParser.classifyBusiness(note)?.let { bizCat ->
+                if (category == "Uncategorized" || category == "Income") category = bizCat
+            }
+
+            var txnType = txn.txnType
+            if (category == "Uncategorized" && txn.personTransfer && txn.direction == com.insightsforgelabs.kharchai.ingest.parser.Direction.DEBIT) {
+                category = "Transfer"
+                txnType = TxnType.TRANSFER
+            }
+
+            val draft = ExpenseEntity(
+                amountPaise = txn.amountPaise,
+                category = category,
+                note = note,
+                source = txn.source,
+                occurredAt = System.currentTimeMillis(),
+                profileId = 1,
+                isDraft = true,
+                smsHash = txn.smsHash,
+                txnType = txnType.name,
+                paymentMode = txn.paymentMode.name,
+                accountId = accountId
+            )
+            expenseDao.insert(draft)
+            accountId?.let { accountDao.touch(it) }
+
+            // Run lifecycle checks on existing upcoming payments
+            sweepUpcomingLifecycle()
+            sweepFailedPayments()
         }
     }
+
+    private suspend fun resolveAccount(hint: String, bank: String): Long? {
+        val existing = accountDao.getByHint(hint)
+        return if (existing != null) {
+            existing.id
+        } else {
+            val label = "$bank $hint"
+            accountDao.insert(AccountEntity(label = label, bank = bank, hint = hint))
+        }
+    }
+
+    private suspend fun handleUpcomingSignal(txn: ParsedTxn) {
+        val accountId = txn.accountHint?.let { resolveAccount(it, txn.bank) }
+        val expectedDate = txn.expectedDate ?: (System.currentTimeMillis() + 3L * 24 * 60 * 60 * 1000)
+        val entity = UpcomingPaymentEntity(
+            amountPaise = txn.amountPaise,
+            expectedDate = expectedDate,
+            merchant = txn.merchant,
+            accountId = accountId,
+            source = UpcomingSource.SMS.name,
+            sourceHash = txn.smsHash
+        )
+        // Dedupe by source hash
+        if (txn.smsHash.isNotEmpty() && upcomingPaymentDao.getBySourceHash(txn.smsHash) != null) return
+        upcomingPaymentDao.insert(entity)
+    }
+
+    private suspend fun handleFailedSignal(txn: ParsedTxn) {
+        val accountId = txn.accountHint?.let { resolveAccount(it, txn.bank) }
+        val entity = FailedPaymentEventEntity(
+            amountPaise = txn.amountPaise,
+            merchant = txn.merchant,
+            accountId = accountId,
+            sourceHash = txn.smsHash
+        )
+        if (txn.smsHash.isNotEmpty() && failedPaymentEventDao.getBySourceHash(txn.smsHash) != null) return
+        failedPaymentEventDao.insert(entity)
+    }
+
+    private suspend fun handleLifecycleComplete(txn: ParsedTxn) {
+        // Mark any matching upcoming as COMPLETED
+        val active = upcomingPaymentDao.getActive()
+        val match = active.find { it.merchant.equals(txn.merchant, ignoreCase = true) }
+        match?.let {
+            upcomingPaymentDao.setState(it.id, UpcomingState.COMPLETED.name)
+        }
+    }
+
+    private suspend fun handleLifecycleCancel(txn: ParsedTxn) {
+        val active = upcomingPaymentDao.getActive()
+        val match = active.find { it.merchant.equals(txn.merchant, ignoreCase = true) }
+        match?.let {
+            upcomingPaymentDao.setState(it.id, UpcomingState.CANCELLED.name)
+        }
+        // Also resolve any failed payment events for this merchant
+        val openFailed = failedPaymentEventDao.getOpen()
+        openFailed.filter { it.merchant.equals(txn.merchant, ignoreCase = true) }
+            .forEach { failedPaymentEventDao.resolve(it.id) }
+    }
+
+    private suspend fun sweepUpcomingLifecycle() {
+        val now = System.currentTimeMillis()
+        val allExpenses = expenseDao.exportAll()
+        val active = upcomingPaymentDao.getActive()
+        for (up in active) {
+            val cleared = UpcomingLifecycle.tryAutoClear(up, allExpenses)
+            if (cleared != null) {
+                upcomingPaymentDao.update(cleared)
+            } else {
+                val inactive = UpcomingLifecycle.checkInactive(up, now)
+                if (inactive != null) upcomingPaymentDao.update(inactive)
+            }
+        }
+    }
+
+    private suspend fun sweepFailedPayments() {
+        val allExpenses = expenseDao.exportAll()
+        val open = failedPaymentEventDao.getOpen()
+        for (event in open) {
+            if (FailedPayTracker.shouldResolve(event, allExpenses)) {
+                failedPaymentEventDao.resolve(event.id)
+            }
+        }
+    }
+
+    suspend fun runRecurringDetection() = withContext(Dispatchers.IO) {
+        val expenses = expenseDao.exportAll()
+        val accounts = accountDao.getAll()
+        val groups = RecurringDetector.detect(expenses)
+        for (g in groups) {
+            // Find likely account
+            val accountId = accounts.firstOrNull()?.id
+            val upcoming = RecurringDetector.toUpcomingEntities(listOf(g), accountId)
+            for (u in upcoming) {
+                // Don't duplicate existing
+                val existing = upcomingPaymentDao.getActive().find {
+                    it.merchant.equals(u.merchant, ignoreCase = true) && it.amountPaise == u.amountPaise
+                }
+                if (existing == null) upcomingPaymentDao.insert(u)
+            }
+        }
+    }
+
+    suspend fun runSalaryProfiling() = withContext(Dispatchers.IO) {
+        val expenses = expenseDao.exportAll()
+        val accounts = accountDao.getAll()
+        val profiles = SalaryProfiler.detect(expenses, accounts)
+        for (p in profiles) {
+            accountDao.setSalaryAccount(p.accountId, true)
+        }
+    }
+
+    suspend fun runAccountClassification() = withContext(Dispatchers.IO) {
+        val expenses = expenseDao.exportAll()
+        val accounts = accountDao.getAll()
+        for (a in accounts) {
+            if (a.accountType == AccountType.UNKNOWN.name) {
+                val inferred = AccountClassifier.classify(expenses, a)
+                if (inferred != AccountType.UNKNOWN) {
+                    accountDao.setAccountType(a.id, inferred.name)
+                }
+            }
+        }
+    }
+
+    // ---------- Categorization ----------
+
+    private var rulesSeeded = false
+
+    suspend fun seedCategoryRulesIfNeeded() {
+        if (rulesSeeded) return
+        val existing = categoryRuleDao.observeAll().first()
+        if (existing.isEmpty()) {
+            categoryRuleDao.insertAll(com.insightsforgelabs.kharchai.data.rules.MerchantCategories.DEFAULT_CATEGORY_RULES)
+        }
+        rulesSeeded = true
+    }
+
+    suspend fun categorize(note: String, merchant: String): String {
+        val normalized = MerchantNormalizer.normalize(merchant)
+        val haystack = "$note ${normalized.lowercase()}"
+        val rules = categoryRuleDao.getAll()
+        return RuleMatcher.match(haystack, normalized, null, rules)
+    }
+
+    suspend fun recategorizeAll(): Int = withContext(Dispatchers.IO) {
+        TaskRunner.start("Recategorizing expenses…")
+        seedCategoryRulesIfNeeded()
+        val all = expenseDao.exportAll()
+        val rules = categoryRuleDao.getAll()
+        var updated = 0
+        val total = all.size
+        for ((index, expense) in all.withIndex()) {
+            if (expense.category == "Income" || expense.category == "Transfer" || expense.txnType == "TRANSFER") continue
+            val normalized = MerchantNormalizer.normalize(expense.note)
+            val haystack = "${expense.note} ${normalized.lowercase()}"
+            val category = RuleMatcher.match(haystack, normalized, null, rules)
+            if (category != "Uncategorized" && category != expense.category) {
+                expenseDao.updateCategory(expense.id, category)
+                updated++
+            }
+            TaskRunner.update(
+                progress = (index + 1) / total.toFloat(),
+                counterText = "${index + 1} of $total",
+                meaningText = "Recategorizing… ${index + 1} of $total transactions · applying rules v4"
+            )
+        }
+        TaskRunner.done("Recategorized $updated expenses", listOf("history", "insights"))
+        updated
+    }
+
+    suspend fun applyRuleFromTransaction(
+        expenseId: Long,
+        newCategory: String,
+        keyword: String,
+        matchType: String,
+        applyRetro: Boolean
+    ): Int = withContext(Dispatchers.IO) {
+        TaskRunner.start("Applying rule…")
+        seedCategoryRulesIfNeeded()
+        val rule = CategoryRuleEntity(
+            merchantKeyword = keyword,
+            category = newCategory,
+            matchType = matchType,
+            priority = 10
+        )
+        categoryRuleDao.insert(rule)
+        LogReporter.log("info", "rule_created", "keyword=$keyword category=$newCategory matchType=$matchType")
+
+        expenseDao.confirmDraftWithCategory(expenseId, newCategory)
+
+        var retroCount = 0
+        if (applyRetro) {
+            val all = expenseDao.exportAll()
+            val rules = categoryRuleDao.getAll()
+            for ((index, expense) in all.withIndex()) {
+                if (expense.category == "Income" || expense.category == "Transfer" || expense.txnType == "TRANSFER") continue
+                val normalized = MerchantNormalizer.normalize(expense.note)
+                val haystack = "${expense.note} ${normalized.lowercase()}"
+                val matched = RuleMatcher.match(haystack, normalized, null, rules)
+                if (matched == newCategory && expense.category != newCategory) {
+                    expenseDao.updateCategory(expense.id, newCategory)
+                    retroCount++
+                }
+                TaskRunner.update(
+                    progress = (index + 1) / all.size.toFloat(),
+                    counterText = "${index + 1} of ${all.size}",
+                    meaningText = "Applying rule… ${index + 1} of ${all.size} transactions"
+                )
+            }
+            LogReporter.log("info", "rule_retro_apply", "keyword=$keyword updated=$retroCount")
+        }
+        TaskRunner.done("Rule created${if (retroCount > 0) ", $retroCount transactions updated" else ""}", listOf("history", "insights"))
+        retroCount
+    }
+
+    // ---------- Sync state ----------
+
+    suspend fun recordSync(at: Long = System.currentTimeMillis(), count: Int) {
+        SyncStateStore.write(context, at, count)
+    }
+
+    // ---------- AI / Briefing ----------
+
+    suspend fun buildAiContextJson(): org.json.JSONObject = withContext(Dispatchers.IO) {
+        val all = expenseDao.exportAll().filter { !it.isDraft }
+        val summary = computeSummary(all)
+        val upcoming = upcomingPaymentDao.getActive()
+        val failed = failedPaymentEventDao.getOpen()
+        org.json.JSONObject()
+            .put("this_month_total_rupees", summary.totalThisMonthPaise / 100.0)
+            .put("this_month_income_rupees", summary.incomeThisMonthPaise / 100.0)
+            .put("this_month_refunds_rupees", summary.refundThisMonthPaise / 100.0)
+            .put("this_month_transfers_rupees", summary.transferThisMonthPaise / 100.0)
+            .put("runway_left_rupees", summary.runwayThisMonthPaise / 100.0)
+            .put("next_month_forecast_rupees", summary.forecastNextMonthPaise / 100.0)
+            .put("upcoming_count", upcoming.size)
+            .put("failed_count", failed.size)
+            .put("top_categories_rupees", org.json.JSONObject(
+                summary.byCategory.entries.take(8).associate { it.key to (it.value / 100.0) }))
+            .put("suggestions", org.json.JSONArray(
+                summary.suggestions.take(3).map { it.title }))
+    }
+
+    suspend fun buildLocalBriefing(): List<String> = withContext(Dispatchers.IO) {
+        val all = expenseDao.exportAll()
+        val draftCount = all.count { it.isDraft }
+        val summary = computeSummary(all)
+        val upcoming = upcomingPaymentDao.getActive()
+        val failed = failedPaymentEventDao.getOpen()
+        val fmt = { paise: Long -> "₹" + java.text.NumberFormat.getInstance(java.util.Locale("en", "IN"))
+            .format(paise / 100.0) }
+        val points = mutableListOf<String>()
+
+        summary.byCategory.entries.take(2).forEach { (cat, amt) ->
+            points.add("Your biggest spend is $cat at ${fmt(amt)} this month.")
+        }
+        summary.suggestions.take(2).forEach { s ->
+            points.add(s.title + ". " + s.description)
+        }
+
+        // Forward-looking points
+        val upcoming7d = upcoming.filter {
+            it.expectedDate <= System.currentTimeMillis() + 7L * 24 * 60 * 60 * 1000
+        }.sumOf { it.amountPaise }
+        if (upcoming7d > 0) {
+            val runwayAfter = summary.runwayThisMonthPaise - upcoming7d
+            points.add("${fmt(upcoming7d)} goes out in the next 7 days; runway after that is ${fmt(runwayAfter)}.")
+        }
+
+        failed.firstOrNull()?.let {
+            points.add("${it.merchant} ${fmt(it.amountPaise)} auto-debit failed — watch for a retry.")
+        }
+
+        if (summary.forecastNextMonthPaise > 0) {
+            points.add("On current pace you'll spend about ${fmt(summary.forecastNextMonthPaise)} next month.")
+        }
+        if (summary.incomeThisMonthPaise > 0) {
+            points.add("After all outflows you have ${fmt(summary.runwayThisMonthPaise)} runway left this month.")
+        }
+        if (summary.transferThisMonthPaise > 0) {
+            points.add("${fmt(summary.transferThisMonthPaise)} in transfers excluded so your real spend is accurate.")
+        }
+        if (draftCount > 0) {
+            points.add("You have $draftCount expenses waiting for confirmation — review them in Drafts.")
+        }
+        if (summary.totalThisMonthPaise == 0L) {
+            points.clear()
+            points.add("No expenses yet — add one or sync your SMS history to get your briefing.")
+        }
+        points.take(5)
+    }
+
+    suspend fun syncServerRules(versionFile: java.io.File): Int = withContext(Dispatchers.IO) {
+        try {
+            val api = com.insightsforgelabs.kharchai.data.remote.ApiClient()
+            val obj = api.fetchRules() ?: return@withContext -1
+            val version = obj.optInt("version", 0)
+            val localVersion = if (versionFile.exists()) versionFile.readText().trim().toIntOrNull() ?: 0 else 0
+            if (version <= localVersion) return@withContext 0
+            val arr = obj.optJSONArray("rules") ?: return@withContext -1
+            val entities = (0 until arr.length()).map { i ->
+                val r = arr.getJSONObject(i)
+                CategoryRuleEntity(
+                    merchantKeyword = r.getString("keyword"),
+                    category = r.getString("category"),
+                    matchType = r.optString("matchType", "KEYWORD"),
+                    priority = r.optInt("priority", 0)
+                )
+            }
+            categoryRuleDao.insertAll(entities)
+            versionFile.parentFile?.mkdirs()
+            versionFile.writeText(version.toString())
+            entities.size
+        } catch (t: Throwable) {
+            -1
+        }
+    }
+
+    // ---------- Helper methods (copied from original) ----------
 
     private fun detectRecurring(expenses: List<ExpenseEntity>): List<RecurringItem> {
         val grouped = expenses.groupBy { it.category to it.amountPaise }
@@ -251,11 +637,7 @@ class ExpenseRepository(
         }
     }
 
-    private fun detectUnusual(
-        expenses: List<ExpenseEntity>,
-        currentMonth: Int,
-        currentYear: Int
-    ): List<String> {
+    private fun detectUnusual(expenses: List<ExpenseEntity>, currentMonth: Int, currentYear: Int): List<String> {
         val alerts = mutableListOf<String>()
         val categoryThisMonth = expenses.filter {
             val cal = Calendar.getInstance().apply { timeInMillis = it.occurredAt }
@@ -299,16 +681,10 @@ class ExpenseRepository(
         }
     }
 
-    private fun computeSuggestions(
-        expenses: List<ExpenseEntity>,
-        currentMonth: Int,
-        currentYear: Int,
-        totalThisMonthPaise: Long
-    ): List<Suggestion> {
+    private fun computeSuggestions(expenses: List<ExpenseEntity>, currentMonth: Int, currentYear: Int, totalThisMonthPaise: Long): List<Suggestion> {
         val suggestions = mutableListOf<Suggestion>()
         if (totalThisMonthPaise == 0L) return suggestions
 
-        // Build monthly category totals for last 3 full months + current
         val monthlyCategoryTotals = (0..3).map { offset ->
             val m = (currentMonth - offset + 12) % 12
             val y = currentYear - if (currentMonth - offset < 0) 1 else 0
@@ -321,7 +697,6 @@ class ExpenseRepository(
         val currentMonthTotals = monthlyCategoryTotals[0]
         val past3MonthsTotals = monthlyCategoryTotals.drop(1)
 
-        // Rule (a): Category spike > 25% above 3-month average
         currentMonthTotals.forEach { (cat, currentAmount) ->
             val pastAvgs = past3MonthsTotals.mapNotNull { it[cat] }
             if (pastAvgs.isNotEmpty()) {
@@ -329,7 +704,7 @@ class ExpenseRepository(
                 if (avg > 0 && currentAmount > avg * 1.25) {
                     val pct = ((currentAmount - avg) * 100 / avg).toInt()
                     val extra = currentAmount - avg
-                    val weeklyCap = avg / 4 // suggest capping at historical weekly avg
+                    val weeklyCap = avg / 4
                     suggestions.add(
                         Suggestion(
                             category = cat,
@@ -343,7 +718,6 @@ class ExpenseRepository(
             }
         }
 
-        // Rule (b): Top category > 40% of month spend
         val topCategory = currentMonthTotals.maxByOrNull { it.value }
         if (topCategory != null && topCategory.value > totalThisMonthPaise * 0.4) {
             val share = (topCategory.value * 100 / totalThisMonthPaise).toInt()
@@ -356,7 +730,6 @@ class ExpenseRepository(
             )
         }
 
-        // Rule (c): Review largest subscription
         val recurring = detectRecurring(expenses)
         val largestSub = recurring.maxByOrNull { it.amountPaise }
         if (largestSub != null) {
@@ -372,216 +745,69 @@ class ExpenseRepository(
         return suggestions.take(3)
     }
 
-    // IngestSink implementation — called from system receivers/listeners on
-    // arbitrary threads, so we hop onto our own scope for the DB insert.
-    override fun onParsedTxn(txn: ParsedTxn) {
-        ingestScope.launch(Dispatchers.IO) {
-            seedCategoryRulesIfNeeded()
-            // Hash dedupe: same message via SMS receiver + notification listener = one row
-            if (txn.smsHash.isNotEmpty() && expenseDao.existsBySmsHash(txn.smsHash)) return@launch
-            val note = buildString {
-                append("${txn.bank}: ${txn.merchant}")
-                txn.accountHint?.let { append(" · A/c $it") }
-            }
-            var category = when (txn.txnType) {
-                TxnType.INCOME -> "Income"
-                TxnType.REFUND -> categorize(note, txn.merchant)
-                TxnType.TRANSFER -> "Transfer"
-                else -> categorize(note, txn.merchant)
-            }
-            var txnType = txn.txnType
-            // Person/contact transfer with no merchant rule match → own "Transfer"
-            // category. The contact name stays in the note, and the user can edit
-            // this transaction in Drafts ("Fix & create rule") to move it elsewhere.
-            if (category == "Uncategorized" && txn.personTransfer &&
-                txn.direction == com.insightsforgelabs.kharchai.ingest.parser.Direction.DEBIT) {
-                category = "Transfer"
-                txnType = TxnType.TRANSFER
-            }
-            val draft = ExpenseEntity(
-                amountPaise = txn.amountPaise,
-                category = category,
-                note = note,
-                source = txn.source,
-                occurredAt = System.currentTimeMillis(),
-                profileId = 1, // default profile TODO: allow profile selection
-                isDraft = true,
-                smsHash = txn.smsHash,
-                txnType = txnType.name
-            )
-            expenseDao.insert(draft)
+    suspend fun answerQuestion(rawQuery: String): String = withContext(Dispatchers.Default) {
+        val q = rawQuery.lowercase().trim()
+        val all = expenseDao.observeByProfile(1L).first()
+        val expenses = NetSpend.filterForSpend(all)
+        val now = Calendar.getInstance()
+
+        val namedMonth = listOf("january", "february", "march", "april", "may", "june",
+            "july", "august", "september", "october", "november", "december").indexOfFirst { it in q }
+        val targetCal = Calendar.getInstance()
+        when {
+            namedMonth >= 0 -> targetCal.set(Calendar.MONTH, namedMonth)
+            "last month" in q -> targetCal.add(Calendar.MONTH, -1)
         }
-    }
+        val tm = targetCal.get(Calendar.MONTH)
+        val ty = targetCal.get(Calendar.YEAR)
+        val monthLabel = "${targetCal.getDisplayName(Calendar.MONTH, Calendar.LONG, Locale.getDefault())} $ty"
 
-    // ---------- Categorization (single source of truth: category_rules table, seeded from MerchantCategories) ----------
-
-    private var rulesSeeded = false
-
-    suspend fun seedCategoryRulesIfNeeded() {
-        if (rulesSeeded) return
-        val existing = categoryRuleDao.observeAll().first()
-        if (existing.isEmpty()) {
-            categoryRuleDao.insertAll(com.insightsforgelabs.kharchai.data.rules.MerchantCategories.DEFAULT_CATEGORY_RULES)
+        fun inTargetMonth(e: ExpenseEntity): Boolean {
+            val c = Calendar.getInstance().apply { timeInMillis = e.occurredAt }
+            return c.get(Calendar.MONTH) == tm && c.get(Calendar.YEAR) == ty
         }
-        rulesSeeded = true
-    }
+        fun inr(paise: Long) = "₹" + java.text.NumberFormat.getInstance(java.util.Locale("en", "IN"))
+            .format(paise / 100.0)
 
-    /** Longest matching keyword wins with priority. Fallback: "Uncategorized". */
-    suspend fun categorize(note: String, merchant: String): String {
-        val normalized = MerchantNormalizer.normalize(merchant)
-        val haystack = "$note ${normalized.lowercase()}"
-        val rules = categoryRuleDao.getAll()
-        return RuleMatcher.match(haystack, normalized, null, rules)
-    }
+        val monthExpenses = expenses.filter { inTargetMonth(it) }
+        val monthIncome = NetSpend.incomeOnly(all).filter { inTargetMonth(it) }.sumOf { it.amountPaise }
 
-    /**
-     * Re-applies the current category rules to ALL expenses (Income/Transfer rows are left alone).
-     * Updates any row whose category no longer matches the rules — including rows
-     * previously categorized by older, weaker rules. Returns how many were changed.
-     */
-    suspend fun recategorizeAll(): Int = withContext(Dispatchers.IO) {
-        seedCategoryRulesIfNeeded()
-        val rules = categoryRuleDao.getAll()
-        var updated = 0
-        for (expense in expenseDao.exportAll()) {
-            if (expense.category == "Income" || expense.category == "Transfer" || expense.txnType == "TRANSFER") continue
-            val normalized = MerchantNormalizer.normalize(expense.note)
-            val haystack = "${expense.note} ${normalized.lowercase()}"
-            val category = RuleMatcher.match(haystack, normalized, null, rules)
-            if (category != "Uncategorized" && category != expense.category) {
-                expenseDao.updateCategory(expense.id, category)
-                updated++
+        when {
+            "income" in q || "credited" in q || "salary" in q ->
+                "Your income in $monthLabel was ${inr(monthIncome)}."
+            "forecast" in q || "next month" in q -> {
+                val f = computeForecast(expenses, now.get(Calendar.MONTH), now.get(Calendar.YEAR))
+                "Based on your recent pattern, next month looks like about ${inr(f)}."
             }
-        }
-        updated
-    }
-
-    /**
-     * Create a rule from a transaction edit, optionally applying it retroactively.
-     * Returns count of retroactively updated rows.
-     */
-    suspend fun applyRuleFromTransaction(
-        expenseId: Long,
-        newCategory: String,
-        keyword: String,
-        matchType: String,
-        applyRetro: Boolean
-    ): Int = withContext(Dispatchers.IO) {
-        seedCategoryRulesIfNeeded()
-        val rule = CategoryRuleEntity(
-            merchantKeyword = keyword,
-            category = newCategory,
-            matchType = matchType,
-            priority = 10
-        )
-        categoryRuleDao.insert(rule)
-        LogReporter.log("info", "rule_created", "keyword=$keyword category=$newCategory matchType=$matchType")
-
-        // Confirm the draft and set its category
-        expenseDao.confirmDraftWithCategory(expenseId, newCategory)
-
-        var retroCount = 0
-        if (applyRetro) {
-            val rules = categoryRuleDao.getAll()
-            for (expense in expenseDao.exportAll()) {
-                if (expense.category == "Income" || expense.category == "Transfer" || expense.txnType == "TRANSFER") continue
-                val normalized = MerchantNormalizer.normalize(expense.note)
-                val haystack = "${expense.note} ${normalized.lowercase()}"
-                val matched = RuleMatcher.match(haystack, normalized, null, rules)
-                if (matched == newCategory && expense.category != newCategory) {
-                    expenseDao.updateCategory(expense.id, newCategory)
-                    retroCount++
+            "top" in q || "highest" in q && "expense" !in q -> {
+                val byCat = monthExpenses.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.amountPaise } }
+                val top = byCat.maxByOrNull { it.value }
+                if (top == null) "No expenses recorded in $monthLabel."
+                else "Your biggest category in $monthLabel was ${top.key} at ${inr(top.value)}."
+            }
+            "biggest expense" in q || "largest expense" in q -> {
+                val big = monthExpenses.maxByOrNull { it.amountPaise }
+                if (big == null) "No expenses recorded in $monthLabel."
+                else "Your biggest single expense in $monthLabel was ${inr(big.amountPaise)} — ${big.note}."
+            }
+            "how much" in q || "total" in q || "spend" in q || "spent" in q -> {
+                val stop = setOf("how", "much", "did", "i", "spend", "spent", "on", "in", "the", "a",
+                    "this", "last", "month", "total", "what", "was", "my", "for", "at", "of") +
+                    listOf("january", "february", "march", "april", "may", "june",
+                        "july", "august", "september", "october", "november", "december").toSet()
+                val keyword = q.split(Regex("[^a-z]+")).filter { it.isNotBlank() && it !in stop }
+                    .joinToString(" ")
+                if (keyword.isBlank()) {
+                    "You spent ${inr(NetSpend.computeNetSpend(monthExpenses))} in $monthLabel."
+                } else {
+                    val hits = monthExpenses.filter {
+                        it.note.lowercase().contains(keyword) || it.category.lowercase().contains(keyword)
+                    }
+                    if (hits.isEmpty()) "No expenses matching \"$keyword\" in $monthLabel."
+                    else "You spent ${inr(NetSpend.computeNetSpend(hits))} on $keyword in $monthLabel across ${hits.size} transaction(s)."
                 }
             }
-            LogReporter.log("info", "rule_retro_apply", "keyword=$keyword updated=$retroCount")
-        }
-        retroCount
-    }
-
-    /** Anonymized aggregates for the backend AI — no notes, no SMS text, only totals. */
-    suspend fun buildAiContextJson(): org.json.JSONObject = withContext(Dispatchers.IO) {
-        val all = expenseDao.exportAll().filter { !it.isDraft }
-        val summary = computeSummary(all)
-        org.json.JSONObject()
-            .put("this_month_total_rupees", summary.totalThisMonthPaise / 100.0)
-            .put("this_month_income_rupees", summary.incomeThisMonthPaise / 100.0)
-            .put("this_month_refunds_rupees", summary.refundThisMonthPaise / 100.0)
-            .put("this_month_transfers_rupees", summary.transferThisMonthPaise / 100.0)
-            .put("transfers_excluded_rupees", summary.transferThisMonthPaise / 100.0)
-            .put("runway_left_rupees", summary.runwayThisMonthPaise / 100.0)
-            .put("refunds_rupees", summary.refundThisMonthPaise / 100.0)
-            .put("next_month_forecast_rupees", summary.forecastNextMonthPaise / 100.0)
-            .put("top_categories_rupees", org.json.JSONObject(
-                summary.byCategory.entries.take(8).associate { it.key to (it.value / 100.0) }))
-            .put("suggestions", org.json.JSONArray(
-                summary.suggestions.take(3).map { it.title }))
-    }
-
-    /**
-     * Local plain-English briefing (offline fallback when the Kimi backend is unreachable).
-     * Same contract as the backend: a few short points — where money is going, what to do.
-     */
-    suspend fun buildLocalBriefing(): List<String> = withContext(Dispatchers.IO) {
-        // Same dataset as the Home totals (drafts included) — briefing and card must never disagree.
-        val all = expenseDao.exportAll()
-        val draftCount = all.count { it.isDraft }
-        val summary = computeSummary(all)
-        val fmt = { paise: Long -> "₹" + java.text.NumberFormat.getInstance(java.util.Locale("en", "IN"))
-            .format(paise / 100.0) }
-        val points = mutableListOf<String>()
-        summary.byCategory.entries.take(2).forEach { (cat, amt) ->
-            points.add("Your biggest spend is $cat at ${fmt(amt)} this month.")
-        }
-        summary.suggestions.take(2).forEach { s ->
-            points.add(s.title + ". " + s.description)
-        }
-        if (summary.forecastNextMonthPaise > 0) {
-            points.add("On current pace you'll spend about ${fmt(summary.forecastNextMonthPaise)} next month.")
-        }
-        if (summary.incomeThisMonthPaise > 0) {
-            points.add("After all outflows (incl. transfers like credit-card payments) you have ${fmt(summary.runwayThisMonthPaise)} runway left this month.")
-        }
-        if (summary.transferThisMonthPaise > 0) {
-            points.add("${fmt(summary.transferThisMonthPaise)} in transfers (e.g. credit-card payments) excluded so your real spend is accurate.")
-        }
-        if (draftCount > 0) {
-            points.add("You have $draftCount expenses waiting for confirmation — review them in Drafts.")
-        }
-        if (summary.totalThisMonthPaise == 0L) {
-            points.clear()
-            points.add("No expenses yet — add one or sync your SMS history to get your briefing.")
-        }
-        points.take(4)
-    }
-
-    /**
-     * Server-driven rules sync: team tunes categorization in the backend rules file,
-     * every device picks it up on next app start — no APK update needed.
-     * Returns number of rules applied, or -1 when the server was unreachable.
-     */
-    suspend fun syncServerRules(versionFile: java.io.File): Int = withContext(Dispatchers.IO) {
-        try {
-            val api = com.insightsforgelabs.kharchai.data.remote.ApiClient()
-            val obj = api.fetchRules() ?: return@withContext -1
-            val version = obj.optInt("version", 0)
-            val localVersion = if (versionFile.exists()) versionFile.readText().trim().toIntOrNull() ?: 0 else 0
-            if (version <= localVersion) return@withContext 0
-            val arr = obj.optJSONArray("rules") ?: return@withContext -1
-            val entities = (0 until arr.length()).map { i ->
-                val r = arr.getJSONObject(i)
-                com.insightsforgelabs.kharchai.data.model.CategoryRuleEntity(
-                    merchantKeyword = r.getString("keyword"),
-                    category = r.getString("category"),
-                    matchType = r.optString("matchType", "KEYWORD"),
-                    priority = r.optInt("priority", 0)
-                )
-            }
-            categoryRuleDao.insertAll(entities)
-            versionFile.parentFile?.mkdirs()
-            versionFile.writeText(version.toString())
-            entities.size
-        } catch (t: Throwable) {
-            -1
+            else -> "I can answer things like: \"How much on Swiggy in November?\", \"Top category last month\", \"Biggest expense\", \"Income this month\", \"Forecast\"."
         }
     }
 }

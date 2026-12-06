@@ -57,72 +57,46 @@ fun InsightsScreen(
         }
     ) { innerPadding ->
         LazyColumn(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier = modifier.fillMaxSize().padding(innerPadding),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (summary?.suggestions?.isNotEmpty() == true) {
-                item {
-                    Text(
-                        text = strings.suggestionsTitle,
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                }
-                items(summary.suggestions) { suggestion ->
-                    SuggestionCard(suggestion = suggestion)
-                }
+                item { Text(text = strings.suggestionsTitle, style = MaterialTheme.typography.titleLarge) }
+                items(summary.suggestions) { suggestion -> SuggestionCard(suggestion = suggestion) }
             }
 
             if (summary?.subscriptions?.isNotEmpty() == true) {
-                item {
-                    Text(
-                        text = strings.subscriptions,
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                }
-                items(summary.subscriptions) { item ->
-                    RecurringCard(item = item)
-                }
+                item { Text(text = strings.subscriptions, style = MaterialTheme.typography.titleLarge) }
+                items(summary.subscriptions) { item -> RecurringCard(item = item) }
             }
 
-            // Leak view — where money actually went this month, biggest leaks first.
-            // Computed locally from the summary the Home screen already holds: renders instantly.
             if (summary != null && summary.byCategory.isNotEmpty()) {
-                item {
-                    LeakCard(strings = strings, summary = summary)
-                }
+                item { LeakCard(strings = strings, summary = summary) }
+            }
+
+            // Month comparison
+            if (summary != null) {
+                item { MonthComparisonCard(summary = summary) }
+            }
+
+            // Cash flow
+            if (summary != null) {
+                item { CashFlowCard(summary = summary) }
             }
 
             if (summary?.forecastNextMonthPaise != null && summary.forecastNextMonthPaise > 0) {
-                item {
-                    ForecastCard(strings = strings, forecastPaise = summary.forecastNextMonthPaise)
-                }
+                item { ForecastCard(strings = strings, forecastPaise = summary.forecastNextMonthPaise) }
             }
 
             item {
-                OutlinedButton(
-                    onClick = onAskAi,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(strings.askAi)
-                }
+                OutlinedButton(onClick = onAskAi, modifier = Modifier.fillMaxWidth()) { Text(strings.askAi) }
             }
 
             if (summary == null || summary.subscriptions.isNullOrEmpty() && summary.suggestions.isNullOrEmpty()) {
                 item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = strings.noExpenses,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Column(modifier = Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(text = strings.noExpenses, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -132,25 +106,11 @@ fun InsightsScreen(
 
 @Composable
 private fun SuggestionCard(suggestion: Suggestion) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.tertiaryContainer
-        )
-    ) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = suggestion.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                fontWeight = FontWeight.Medium
-            )
+            Text(text = suggestion.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onTertiaryContainer, fontWeight = FontWeight.Medium)
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = suggestion.description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onTertiaryContainer
-            )
+            Text(text = suggestion.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
         }
     }
 }
@@ -159,30 +119,12 @@ private fun SuggestionCard(suggestion: Suggestion) {
 private fun RecurringCard(item: RecurringItem) {
     val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
     Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column {
-                Text(
-                    text = item.category,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "~${formatter.format(item.amountPaise / 100.0)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text(text = item.category, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Text(text = "~${formatter.format(item.amountPaise / 100.0)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text(
-                text = "${item.frequencyMonths}mo",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
+            Text(text = "${item.frequencyMonths}mo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -193,30 +135,62 @@ private fun LeakCard(strings: AppStrings, summary: Summary) {
     val total = summary.byCategory.values.sum().takeIf { it > 0 } ?: 1L
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = strings.leakTitle,
-                style = MaterialTheme.typography.titleLarge
-            )
+            Text(text = strings.leakTitle, style = MaterialTheme.typography.titleLarge)
             Spacer(modifier = Modifier.height(8.dp))
             summary.byCategory.entries.sortedByDescending { it.value }.forEach { (category, paise) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = category,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${formatter.format(paise / 100.0)} (${(paise * 100 / total)}%)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = category, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(text = "${formatter.format(paise / 100.0)} (${(paise * 100 / total)}%)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthComparisonCard(summary: Summary) {
+    val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(text = "Month comparison", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text("Income", style = MaterialTheme.typography.bodySmall)
+                    Text(formatter.format(summary.incomeThisMonthPaise / 100.0), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                }
+                Column {
+                    Text("Spend", style = MaterialTheme.typography.bodySmall)
+                    Text(formatter.format(summary.totalThisMonthPaise / 100.0), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                }
+                Column {
+                    Text("Runway", style = MaterialTheme.typography.bodySmall)
+                    Text(formatter.format(summary.runwayThisMonthPaise / 100.0), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CashFlowCard(summary: Summary) {
+    val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(text = "Cash flow", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Inflows", style = MaterialTheme.typography.bodySmall)
+                Text(formatter.format((summary.incomeThisMonthPaise + summary.refundThisMonthPaise) / 100.0), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Outflows", style = MaterialTheme.typography.bodySmall)
+                Text(formatter.format((summary.totalThisMonthPaise + summary.transferThisMonthPaise) / 100.0), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Net", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                Text(formatter.format(summary.runwayThisMonthPaise / 100.0), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -225,24 +199,11 @@ private fun LeakCard(strings: AppStrings, summary: Summary) {
 @Composable
 private fun ForecastCard(strings: AppStrings, forecastPaise: Long) {
     val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer
-        )
-    ) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = strings.forecast,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
-            )
+            Text(text = strings.forecast, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = formatter.format(forecastPaise / 100.0),
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
-            )
+            Text(text = formatter.format(forecastPaise / 100.0), style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
         }
     }
 }

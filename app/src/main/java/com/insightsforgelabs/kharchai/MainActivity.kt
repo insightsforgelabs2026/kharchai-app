@@ -51,6 +51,8 @@ import com.insightsforgelabs.kharchai.domain.ActivationManager
 import com.insightsforgelabs.kharchai.domain.BackupManager
 import com.insightsforgelabs.kharchai.domain.LogReporter
 import com.insightsforgelabs.kharchai.domain.ReconcileWorker
+import com.insightsforgelabs.kharchai.domain.SyncStateStore
+import com.insightsforgelabs.kharchai.domain.TaskRunner
 import com.insightsforgelabs.kharchai.domain.ThemeManager
 import com.insightsforgelabs.kharchai.domain.UpdateChecker
 import com.insightsforgelabs.kharchai.domain.UpdateDownloader
@@ -58,6 +60,7 @@ import com.insightsforgelabs.kharchai.domain.UpdateNotifier
 import com.insightsforgelabs.kharchai.ingest.IngestBus
 import com.insightsforgelabs.kharchai.ingest.parser.BankParser
 import com.insightsforgelabs.kharchai.ingest.zero.ZeroPermissionIngest
+import com.insightsforgelabs.kharchai.ui.accounts.AccountsScreen
 import com.insightsforgelabs.kharchai.ui.add.AddExpenseScreen
 import com.insightsforgelabs.kharchai.ui.ai.AiScreen
 import com.insightsforgelabs.kharchai.ui.drafts.DraftsScreen
@@ -66,6 +69,7 @@ import com.insightsforgelabs.kharchai.ui.insights.InsightsScreen
 import com.insightsforgelabs.kharchai.ui.nav.Screen
 import com.insightsforgelabs.kharchai.ui.onboarding.ActivationScreen
 import com.insightsforgelabs.kharchai.ui.onboarding.OnboardingScreen
+import com.insightsforgelabs.kharchai.ui.planned.PlannedScreen
 import com.insightsforgelabs.kharchai.ui.history.HistoryScreen
 import com.insightsforgelabs.kharchai.ui.settings.SettingsScreen
 import com.insightsforgelabs.kharchai.ui.theme.KharchAITheme
@@ -84,7 +88,11 @@ class MainActivity : ComponentActivity() {
 
     private val db by lazy { KharchaiDatabase.getInstance(applicationContext) }
     private val repository by lazy {
-        ExpenseRepository(db.expenseDao(), db.profileDao(), db.categoryRuleDao(), applicationContext, appScope)
+        ExpenseRepository(
+            db.expenseDao(), db.profileDao(), db.categoryRuleDao(),
+            db.accountDao(), db.upcomingPaymentDao(), db.failedPaymentEventDao(),
+            db.balanceSnapshotDao(), applicationContext, appScope
+        )
     }
     private val activationManager by lazy { ActivationManager(applicationContext) }
     private val themeManager by lazy { ThemeManager(applicationContext) }
@@ -107,6 +115,9 @@ class MainActivity : ComponentActivity() {
     private val _prefilledNote = MutableStateFlow("")
     private val prefilledNote: StateFlow<String> = _prefilledNote
 
+    private val _syncing = MutableStateFlow(false)
+    private val syncing: StateFlow<Boolean> = _syncing
+
     override fun onCreate(savedInstanceState: Bundle?) {
         if (BuildConfig.SMS_INGEST_ENABLED) {
             LogReporter.install(applicationContext)
@@ -114,19 +125,16 @@ class MainActivity : ComponentActivity() {
         handleUpdateIntent(intent)
         super.onCreate(savedInstanceState)
 
-        // Register the ingest sink so parsing lands in the DB.
         try {
             IngestBus.sink = repository
         } catch (t: Throwable) {
             _startupError.value = t.stackTraceToString()
         }
 
-        // Enqueue periodic reconcile worker
         try {
             ReconcileWorker.enqueuePeriodic(applicationContext)
-        } catch (_: Throwable) { /* WorkManager may not be initialized on some paths */ }
+        } catch (_: Throwable) { }
 
-        // Stream data to the UI.
         lifecycleScope.launch {
             try {
                 repository.observeSummary(DEFAULT_PROFILE_ID).collect { _summary.value = it }
@@ -149,7 +157,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Update notification: only in fullSms flavor (requires INTERNET)
         if (BuildConfig.SMS_INGEST_ENABLED) {
             lifecycleScope.launch {
                 try {
@@ -165,11 +172,10 @@ class MainActivity : ComponentActivity() {
                         LogReporter.log("info", "update_available", "latest=${latest.versionName}")
                         UpdateNotifier.notifyIfNewer(applicationContext, latest, BuildConfig.VERSION_NAME)
                     }
-                } catch (_: Exception) { /* ignore */ }
+                } catch (_: Exception) { }
             }
         }
 
-        // Seed category rules and sync server rules (network-gated)
         lifecycleScope.launch {
             try {
                 repository.seedCategoryRulesIfNeeded()
@@ -187,7 +193,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Handle share-sheet intent on cold start
         handleShareIntent(intent)
 
         setContent {
@@ -201,7 +206,6 @@ class MainActivity : ComponentActivity() {
                 ThemeManager.ThemeMode.DARK -> true
             }
 
-            // File picker for import (bank statement CSV/TXT)
             val importLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
             ) { uri ->
@@ -216,11 +220,8 @@ class MainActivity : ComponentActivity() {
                                 repository.onParsedTxn(txn.copy(smsHash = result.rowHash, source = "import"))
                                 saved++
                             }
-                            Toast.makeText(
-                                this@MainActivity,
-                                "Imported $saved transactions",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            repository.recordSync(count = saved)
+                            Toast.makeText(this@MainActivity, "Imported $saved transactions", Toast.LENGTH_SHORT).show()
                         } catch (t: Throwable) {
                             Toast.makeText(this@MainActivity, "Import failed: ${t.message}", Toast.LENGTH_SHORT).show()
                         }
@@ -228,7 +229,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // File picker for restore
             val restoreLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.GetContent()
             ) { uri ->
@@ -246,11 +246,7 @@ class MainActivity : ComponentActivity() {
                                 applicationContext, tempFile,
                                 db.expenseDao(), db.categoryRuleDao()
                             )
-                            Toast.makeText(
-                                this@MainActivity,
-                                if (success) "Backup restored" else "Restore failed",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            Toast.makeText(this@MainActivity, if (success) "Backup restored" else "Restore failed", Toast.LENGTH_SHORT).show()
                             tempFile.delete()
                         } catch (t: Throwable) {
                             Toast.makeText(this@MainActivity, "Restore failed: ${t.message}", Toast.LENGTH_SHORT).show()
@@ -268,41 +264,42 @@ class MainActivity : ComponentActivity() {
                     if (err != null) {
                         StartupErrorScreen(errorText = err)
                     } else {
-                    CompositionLocalProvider(LocalAppStrings provides strings) {
-                        KharchAINavHost(
-                            strings = strings,
-                            activationManager = activationManager,
-                            repository = repository,
-                            summaryFlow = summary,
-                            draftsFlow = drafts,
-                            expensesFlow = expenses,
-                            onLanguageChange = { _languageCode.value = it },
-                            currentLanguageCode = lang,
-                            currentThemeMode = themeMode,
-                            onThemeChange = { mode ->
-                                lifecycleScope.launch { themeManager.setThemeMode(mode) }
-                            },
-                            onShareCsv = { shareCsv() },
-                            onShareJson = { shareJson() },
-                            onBackupEncrypted = { backupEncrypted() },
-                            onRestoreBackup = { restoreLauncher.launch("*/*") },
-                            onOpenUrl = { openUrl(it) },
-                            showToast = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
-                            onImportStatement = { importLauncher.launch(arrayOf("text/csv", "text/plain")) },
-                            onHandleShareText = { text ->
-                                lifecycleScope.launch {
-                                    val parsed = ZeroPermissionIngest.parseSharedText(text)
-                                    if (parsed != null) {
-                                        repository.onParsedTxn(parsed.copy(source = "share", smsHash = BankParser.messageHash(null, text)))
-                                        Toast.makeText(this@MainActivity, "Transaction added", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        _prefilledNote.value = text
+                        CompositionLocalProvider(LocalAppStrings provides strings) {
+                            KharchAINavHost(
+                                strings = strings,
+                                activationManager = activationManager,
+                                repository = repository,
+                                summaryFlow = summary,
+                                draftsFlow = drafts,
+                                expensesFlow = expenses,
+                                onLanguageChange = { _languageCode.value = it },
+                                currentLanguageCode = lang,
+                                currentThemeMode = themeMode,
+                                onThemeChange = { mode ->
+                                    lifecycleScope.launch { themeManager.setThemeMode(mode) }
+                                },
+                                onShareCsv = { shareCsv() },
+                                onShareJson = { shareJson() },
+                                onBackupEncrypted = { backupEncrypted() },
+                                onRestoreBackup = { restoreLauncher.launch("*/*") },
+                                onOpenUrl = { openUrl(it) },
+                                showToast = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
+                                onImportStatement = { importLauncher.launch(arrayOf("text/csv", "text/plain")) },
+                                onHandleShareText = { text ->
+                                    lifecycleScope.launch {
+                                        val parsed = ZeroPermissionIngest.parseSharedText(text)
+                                        if (parsed != null) {
+                                            repository.onParsedTxn(parsed.copy(source = "share", smsHash = BankParser.messageHash(null, text)))
+                                            Toast.makeText(this@MainActivity, "Transaction added", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            _prefilledNote.value = text
+                                        }
                                     }
-                                }
-                            },
-                            prefilledNote = prefilledNote
-                        )
-                    }
+                                },
+                                prefilledNote = prefilledNote,
+                                syncingFlow = syncing
+                            )
+                        }
                     }
                 }
             }
@@ -325,7 +322,6 @@ class MainActivity : ComponentActivity() {
                     Toast.makeText(this@MainActivity, "Transaction added from share", Toast.LENGTH_SHORT).show()
                 } else {
                     _prefilledNote.value = sharedText
-                    // Navigation happens inside setContent via LaunchedEffect observing prefilledNote
                 }
             }
         }
@@ -344,11 +340,7 @@ class MainActivity : ComponentActivity() {
     private fun shareCsv() {
         lifecycleScope.launch {
             val file = repository.exportCsv(DEFAULT_PROFILE_ID)
-            val uri = FileProvider.getUriForFile(
-                this@MainActivity,
-                "${applicationContext.packageName}.fileprovider",
-                file
-            )
+            val uri = FileProvider.getUriForFile(this@MainActivity, "${applicationContext.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/csv"
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -361,11 +353,7 @@ class MainActivity : ComponentActivity() {
     private fun shareJson() {
         lifecycleScope.launch {
             val file = BackupManager.exportJson(applicationContext, db.expenseDao(), db.categoryRuleDao())
-            val uri = FileProvider.getUriForFile(
-                this@MainActivity,
-                "${applicationContext.packageName}.fileprovider",
-                file
-            )
+            val uri = FileProvider.getUriForFile(this@MainActivity, "${applicationContext.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/json"
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -379,11 +367,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val file = BackupManager.exportEncrypted(applicationContext, db.expenseDao(), db.categoryRuleDao())
-                val uri = FileProvider.getUriForFile(
-                    this@MainActivity,
-                    "${applicationContext.packageName}.fileprovider",
-                    file
-                )
+                val uri = FileProvider.getUriForFile(this@MainActivity, "${applicationContext.packageName}.fileprovider", file)
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "application/octet-stream"
                     putExtra(Intent.EXTRA_STREAM, uri)
@@ -425,7 +409,8 @@ fun KharchAINavHost(
     showToast: (String) -> Unit,
     onImportStatement: () -> Unit,
     onHandleShareText: (String) -> Unit,
-    prefilledNote: StateFlow<String>
+    prefilledNote: StateFlow<String>,
+    syncingFlow: StateFlow<Boolean> = MutableStateFlow(false)
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
@@ -435,9 +420,19 @@ fun KharchAINavHost(
     val expenses by expensesFlow.collectAsState()
     var activationInvalid by remember { mutableStateOf(false) }
 
-    // Plain briefing: local rules instantly, Kimi backend refreshes when online (fullSms only)
     var briefing by remember { mutableStateOf<List<String>>(emptyList()) }
     var briefingProcessedLabel by remember { mutableStateOf("") }
+    val syncAt by SyncStateStore.lastSyncAt(navController.context.applicationContext).collectAsState(initial = null)
+    val syncCount by SyncStateStore.lastSyncCount(navController.context.applicationContext).collectAsState(initial = null)
+
+    val syncLabel = remember(syncAt, syncCount) {
+        if (syncAt != null) {
+            val date = java.text.SimpleDateFormat("dd MMM, hh:mm a", java.util.Locale.getDefault()).format(java.util.Date(syncAt))
+            val countStr = if ((syncCount ?: 0) > 0) " · ${syncCount} new" else ""
+            "Synced $date$countStr"
+        } else ""
+    }
+
     LaunchedEffect(summary) {
         scope.launch {
             val now = java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault())
@@ -457,16 +452,15 @@ fun KharchAINavHost(
                     } else {
                         LogReporter.log("warn", "briefing_local", "points=${local.size}")
                     }
-                } catch (_: Exception) { /* offline — keep local briefing */ }
+                } catch (_: Exception) { }
             }
         }
     }
 
     val startDestination = if (isActivated) Screen.Home.route else Screen.Onboarding.route
-
-    // Screen-view + usage analytics: logged server-side only in fullSms
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val notePrefill by prefilledNote.collectAsState()
+    val isSyncing by syncingFlow.collectAsState()
 
     LaunchedEffect(notePrefill) {
         if (notePrefill.isNotEmpty() && navController.currentDestination?.route != Screen.AddExpense.route) {
@@ -489,7 +483,6 @@ fun KharchAINavHost(
                 onContinue = { name, pin ->
                     scope.launch {
                         try {
-                            repository // ensure default profile exists with the chosen name
                             kotlinx.coroutines.withContext(Dispatchers.IO) {
                                 val dao = KharchaiDatabase.getInstance(navController.context.applicationContext).profileDao()
                                 if (dao.getById(MainActivity.DEFAULT_PROFILE_ID) == null) {
@@ -501,11 +494,7 @@ fun KharchAINavHost(
                             }
                         } catch (t: Throwable) {
                             kotlinx.coroutines.withContext(Dispatchers.Main) {
-                                android.widget.Toast.makeText(
-                                    navController.context,
-                                    "Setup error: ${t.message}",
-                                    android.widget.Toast.LENGTH_LONG
-                                ).show()
+                                android.widget.Toast.makeText(navController.context, "Setup error: ${t.message}", android.widget.Toast.LENGTH_LONG).show()
                             }
                         }
                     }
@@ -535,21 +524,22 @@ fun KharchAINavHost(
                 strings = strings,
                 summary = summary,
                 briefingPoints = briefing,
-                monthLabel = java.text.SimpleDateFormat("MMMM yyyy", java.util.Locale.getDefault())
-                    .format(java.util.Date()),
+                monthLabel = java.text.SimpleDateFormat("MMMM yyyy", java.util.Locale.getDefault()).format(java.util.Date()),
                 processedLabel = briefingProcessedLabel,
+                syncLabel = syncLabel,
+                isSyncing = isSyncing,
                 onAddExpense = { navController.navigate(Screen.AddExpense.route) },
                 onNavigateToDrafts = { navController.navigate(Screen.Drafts.route) },
                 onNavigateToHistory = { navController.navigate(Screen.History.route) },
                 onNavigateToInsights = { navController.navigate(Screen.Insights.route) },
                 onNavigateToAi = { navController.navigate(Screen.Ai.route) },
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
-                onSyncSmsHistory = { /* SMS sync not available in safe flavor */ },
+                onNavigateToAccounts = { navController.navigate(Screen.Accounts.route) },
+                onNavigateToPlanned = { navController.navigate(Screen.Planned.route) },
+                onSyncSmsHistory = { /* no-op in safe */ },
                 onImportStatement = onImportStatement,
                 onPasteSms = {
-                    val clipboard = androidx.core.content.ContextCompat.getSystemService(
-                        navController.context, android.content.ClipboardManager::class.java
-                    )
+                    val clipboard = androidx.core.content.ContextCompat.getSystemService(navController.context, android.content.ClipboardManager::class.java)
                     val clip = clipboard?.primaryClip
                     if (clip != null && clip.itemCount > 0) {
                         val text = clip.getItemAt(0).text?.toString() ?: ""
@@ -558,11 +548,9 @@ fun KharchAINavHost(
                                 val parsedList = ZeroPermissionIngest.parseMultiLinePaste(text)
                                 if (parsedList.isNotEmpty()) {
                                     for (parsed in parsedList) {
-                                        repository.onParsedTxn(parsed.copy(
-                                            source = "paste",
-                                            smsHash = BankParser.messageHash(null, text)
-                                        ))
+                                        repository.onParsedTxn(parsed.copy(source = "paste", smsHash = BankParser.messageHash(null, text)))
                                     }
+                                    repository.recordSync(count = parsedList.size)
                                     showToast("Added ${parsedList.size} transactions from clipboard")
                                 } else {
                                     showToast("No valid transactions found in clipboard")
@@ -579,10 +567,12 @@ fun KharchAINavHost(
         }
         composable(Screen.AddExpense.route) {
             val notePrefill by prefilledNote.collectAsState()
+            val accounts by repository.observeAccounts().collectAsState(initial = emptyList())
             AddExpenseScreen(
                 strings = strings,
+                accounts = accounts,
                 onBack = { navController.popBackStack() },
-                onSave = { amountPaise, category, note ->
+                onSave = { amountPaise, category, note, paymentMode, accountId ->
                     scope.launch {
                         repository.addExpense(
                             ExpenseEntity(
@@ -592,7 +582,9 @@ fun KharchAINavHost(
                                 source = "manual",
                                 occurredAt = System.currentTimeMillis(),
                                 profileId = MainActivity.DEFAULT_PROFILE_ID,
-                                isDraft = false
+                                isDraft = false,
+                                paymentMode = paymentMode,
+                                accountId = accountId
                             )
                         )
                         navController.popBackStack()
@@ -616,9 +608,7 @@ fun KharchAINavHost(
                 },
                 onApplyRule = { expenseId, newCategory, keyword, applyRetro ->
                     scope.launch {
-                        val n = repository.applyRuleFromTransaction(
-                            expenseId, newCategory, keyword, "KEYWORD", applyRetro
-                        )
+                        val n = repository.applyRuleFromTransaction(expenseId, newCategory, keyword, "KEYWORD", applyRetro)
                         showToast("Rule created${if (n > 0) ", $n past transactions updated" else ""}")
                     }
                 }
@@ -638,6 +628,36 @@ fun KharchAINavHost(
                 summary = summary,
                 onBack = { navController.popBackStack() },
                 onAskAi = { navController.navigate(Screen.Ai.route) }
+            )
+        }
+        composable(Screen.Accounts.route) {
+            val accounts by repository.observeAccounts().collectAsState(initial = emptyList())
+            AccountsScreen(
+                strings = strings,
+                accounts = accounts,
+                repository = repository,
+                onBack = { navController.popBackStack() },
+                onNavigateToPlanned = { navController.navigate(Screen.Planned.route) },
+                onTypeChange = { accountId, type ->
+                    scope.launch { repository.updateAccountType(accountId, type) }
+                }
+            )
+        }
+        composable(Screen.Planned.route) {
+            val upcoming by repository.observeUpcomingActive().collectAsState(initial = emptyList())
+            val failed by repository.observeFailedOpen().collectAsState(initial = emptyList())
+            PlannedScreen(
+                strings = strings,
+                upcoming = upcoming,
+                failed = failed,
+                onBack = { navController.popBackStack() },
+                onConfirmInactive = { id, keep ->
+                    scope.launch {
+                        if (!keep) {
+                            repository.setUpcomingState(id, com.insightsforgelabs.kharchai.data.model.UpcomingState.CANCELLED.name)
+                        }
+                    }
+                }
             )
         }
         composable(Screen.Ai.route) {
@@ -681,11 +701,7 @@ fun KharchAINavHost(
                         scope.launch {
                             val updateChecker = UpdateChecker()
                             val latest = updateChecker.check()
-                            if (latest != null) {
-                                onOpenUrl(latest.apkUrl)
-                            } else {
-                                showToast("You're on the latest version")
-                            }
+                            if (latest != null) { onOpenUrl(latest.apkUrl) } else { showToast("You're on the latest version") }
                         }
                     } else {
                         showToast("Updates unavailable in offline flavor")
@@ -695,9 +711,7 @@ fun KharchAINavHost(
                 onRecategorize = {
                     scope.launch {
                         val n = repository.recategorizeAll()
-                        if (BuildConfig.SMS_INGEST_ENABLED) {
-                            LogReporter.log("info", "recategorize", "updated=$n")
-                        }
+                        if (BuildConfig.SMS_INGEST_ENABLED) { LogReporter.log("info", "recategorize", "updated=$n") }
                         showToast(String.format(strings.recategorizeDone, n))
                     }
                 },
@@ -719,32 +733,11 @@ fun KharchAINavHost(
 fun StartupErrorScreen(errorText: String) {
     val clipboard = LocalClipboardManager.current
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp)
-            .verticalScroll(rememberScrollState())
+        modifier = Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState())
     ) {
-        Text(
-            text = "KharchAI hit a startup error",
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.error
-        )
-        Text(
-            text = "Please screenshot or copy this and send it to hello@insightsforgelabs.com",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 8.dp)
-        )
-        Button(
-            onClick = { clipboard.setText(AnnotatedString(errorText)) },
-            modifier = Modifier.padding(top = 16.dp)
-        ) {
-            Text("Copy error details")
-        }
-        Text(
-            text = errorText,
-            fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(top = 16.dp)
-        )
+        Text(text = "KharchAI hit a startup error", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.error)
+        Text(text = "Please screenshot or copy this and send it to hello@insightsforgelabs.com", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+        Button(onClick = { clipboard.setText(AnnotatedString(errorText)) }, modifier = Modifier.padding(top = 16.dp)) { Text("Copy error details") }
+        Text(text = errorText, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 16.dp))
     }
 }
