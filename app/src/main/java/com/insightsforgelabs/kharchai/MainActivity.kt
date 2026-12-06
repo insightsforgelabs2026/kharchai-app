@@ -269,12 +269,21 @@ class MainActivity : ComponentActivity() {
                             val handleSyncSms: () -> Unit = {
                                 val ctx = this@MainActivity
                                 if (!SyncBridge.hasPermission(ctx)) {
-                                    androidx.core.app.ActivityCompat.requestPermissions(
-                                        ctx,
-                                        SyncBridge.requiredPermissions(),
-                                        101
-                                    )
-                                    Toast.makeText(ctx, "Grant SMS permission, then tap Sync again", Toast.LENGTH_SHORT).show()
+                                    val prefs = ctx.getSharedPreferences("kharchai_sync", MODE_PRIVATE)
+                                    val askedBefore = prefs.getBoolean("sms_perm_asked", false)
+                                    val canShowDialog = androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(ctx, android.Manifest.permission.READ_SMS)
+                                    if (askedBefore && !canShowDialog) {
+                                        // Permanently denied / "don't ask again" — system shows no dialog; open app settings
+                                        try {
+                                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null)))
+                                        } catch (_: Exception) {}
+                                        Toast.makeText(ctx, "Enable SMS permission in Settings, then return and tap Sync", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        prefs.edit().putBoolean("sms_perm_asked", true).apply()
+                                        androidx.core.app.ActivityCompat.requestPermissions(ctx, SyncBridge.requiredPermissions(), 101)
+                                        Toast.makeText(ctx, "Grant SMS permission, then tap Sync again", Toast.LENGTH_SHORT).show()
+                                    }
+                                    LogReporter.log("info", "sync_permission_prompt", "askedBefore=$askedBefore canShowDialog=$canShowDialog")
                                 } else {
                                     lifecycleScope.launch {
                                         _syncing.value = true
