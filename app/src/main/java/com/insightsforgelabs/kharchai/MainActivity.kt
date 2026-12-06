@@ -426,8 +426,9 @@ fun KharchAINavHost(
     val syncCount by SyncStateStore.lastSyncCount(navController.context.applicationContext).collectAsState(initial = null)
 
     val syncLabel = remember(syncAt, syncCount) {
-        if (syncAt != null) {
-            val date = java.text.SimpleDateFormat("dd MMM, hh:mm a", java.util.Locale.getDefault()).format(java.util.Date(syncAt))
+        val at = syncAt
+        if (at != null) {
+            val date = java.text.SimpleDateFormat("dd MMM, hh:mm a", java.util.Locale.getDefault()).format(java.util.Date(at))
             val countStr = if ((syncCount ?: 0) > 0) " · ${syncCount} new" else ""
             "Synced $date$countStr"
         } else ""
