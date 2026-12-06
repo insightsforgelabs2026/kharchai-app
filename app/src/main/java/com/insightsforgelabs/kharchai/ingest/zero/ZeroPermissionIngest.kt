@@ -12,6 +12,27 @@ import com.insightsforgelabs.kharchai.ingest.parser.TxnType
  */
 object ZeroPermissionIngest {
 
+    private val statementMimeTypes = setOf(
+        "text/csv",
+        "text/comma-separated-values",
+        "text/plain",
+        "application/csv",
+        "application/vnd.ms-excel",
+        "application/excel",
+        "application/x-excel",
+        "application/x-msexcel"
+    )
+
+    /** Android providers often assign generic or Excel MIME types to .csv files. */
+    fun isSupportedStatementFile(displayName: String?, mimeType: String?): Boolean {
+        val extension = displayName
+            ?.substringAfterLast('.', missingDelimiterValue = "")
+            ?.lowercase()
+        val extensionSupported = extension == "csv" || extension == "txt"
+        val mimeSupported = mimeType?.lowercase()?.substringBefore(';')?.trim() in statementMimeTypes
+        return extensionSupported || mimeSupported
+    }
+
     /**
      * Parses a single line of shared/pasted text as a bank/UPI SMS message.
      * Returns the parsed transaction or null if unparseable.

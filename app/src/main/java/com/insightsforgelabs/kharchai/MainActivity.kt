@@ -213,6 +213,16 @@ class MainActivity : ComponentActivity() {
                 if (uri != null) {
                     lifecycleScope.launch {
                         try {
+                            val displayName = statementDisplayName(uri)
+                            val mimeType = contentResolver.getType(uri)
+                            if (!ZeroPermissionIngest.isSupportedStatementFile(displayName, mimeType)) {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Select a CSV or TXT file",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                return@launch
+                            }
                             val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
                             val results = ZeroPermissionIngest.importStatement(content)
                             var saved = 0
@@ -286,7 +296,9 @@ class MainActivity : ComponentActivity() {
                                 onRestoreBackup = { restoreLauncher.launch("*/*") },
                                 onOpenUrl = { openUrl(it) },
                                 showToast = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
-                                onImportStatement = { importLauncher.launch(arrayOf("text/csv", "text/plain")) },
+                                // Use a broad picker filter; providers disagree on CSV MIME types.
+                                // The callback validates the display-name extension or known MIME.
+                                onImportStatement = { importLauncher.launch(arrayOf("*/*")) },
                                 onHandleShareText = { text ->
                                     lifecycleScope.launch {
                                         val parsed = ZeroPermissionIngest.parseSharedText(text)
@@ -426,6 +438,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun statementDisplayName(uri: Uri): String? {
+        try {
+            contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && cursor.moveToFirst()) return cursor.getString(index)
+            }
+        } catch (_: Exception) { }
+        return uri.lastPathSegment?.substringAfterLast('/')
     }
 
     private fun handleUpdateIntent(intent: android.content.Intent?) {

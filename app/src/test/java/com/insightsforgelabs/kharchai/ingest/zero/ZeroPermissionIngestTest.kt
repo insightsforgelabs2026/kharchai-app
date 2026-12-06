@@ -111,4 +111,24 @@ class ZeroPermissionIngestTest {
         assertEquals(1, results.size)
         assertTrue(results[0].occurredAt > 0)
     }
+
+    @Test
+    fun `CSV extension is accepted with generic phone provider MIME`() {
+        assertTrue(ZeroPermissionIngest.isSupportedStatementFile("Statement.CSV", "application/octet-stream"))
+        assertTrue(ZeroPermissionIngest.isSupportedStatementFile("statement.csv", null))
+        assertTrue(ZeroPermissionIngest.isSupportedStatementFile("statement.txt", "application/octet-stream"))
+    }
+
+    @Test
+    fun `known CSV MIME is accepted when provider omits extension`() {
+        assertTrue(ZeroPermissionIngest.isSupportedStatementFile("download", "text/csv"))
+        assertTrue(ZeroPermissionIngest.isSupportedStatementFile(null, "application/vnd.ms-excel"))
+        assertTrue(ZeroPermissionIngest.isSupportedStatementFile(null, "text/comma-separated-values"))
+    }
+
+    @Test
+    fun `unsupported binary documents are rejected`() {
+        assertTrue(!ZeroPermissionIngest.isSupportedStatementFile("statement.pdf", "application/pdf"))
+        assertTrue(!ZeroPermissionIngest.isSupportedStatementFile("archive.zip", "application/octet-stream"))
+    }
 }
