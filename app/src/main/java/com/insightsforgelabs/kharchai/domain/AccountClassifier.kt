@@ -32,7 +32,7 @@ object AccountClassifier {
                 catLower.contains("salary") || catLower.contains("food") ||
                 catLower.contains("shopping") || catLower.contains("travel") ||
                 noteLower.contains("upi") || noteLower.contains("swiggy") ||
-                noteLower.contains("zomato") -> personalSignals++
+                noteLower.contains("zomato") || noteLower.contains("salary") -> personalSignals++
             }
         }
 

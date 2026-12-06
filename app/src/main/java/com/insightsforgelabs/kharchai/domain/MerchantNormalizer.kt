@@ -40,8 +40,8 @@ object MerchantNormalizer {
         for (pat in trailingNoise) {
             m = m.replace(pat, "")
         }
-        // Collapse whitespace and lowercase
+        // Collapse whitespace
         m = m.replace(Regex("\\s+"), " ").trim()
-        return m.lowercase()
+        return m
     }
 }

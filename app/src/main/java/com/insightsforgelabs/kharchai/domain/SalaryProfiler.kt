@@ -58,12 +58,11 @@ object SalaryProfiler {
     fun isMissedWindow(profile: SalaryProfile, now: Long = System.currentTimeMillis()): Boolean {
         val cal = Calendar.getInstance().apply { timeInMillis = now }
         val currentDay = cal.get(Calendar.DAY_OF_MONTH)
-        val windowEnd = if (profile.isLastWorkingDay) {
-            cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        return if (profile.isLastWorkingDay) {
+            currentDay <= 3
         } else {
-            profile.dayOfMonth + 3
+            currentDay > profile.dayOfMonth + 3
         }
-        return currentDay > windowEnd
     }
 
     fun predictNextDate(profile: SalaryProfile, now: Long = System.currentTimeMillis()): Long {

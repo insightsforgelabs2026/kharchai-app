@@ -34,7 +34,7 @@ object RecurringDetector {
 
     private fun detectGroups(items: List<ExpenseEntity>, direction: String): List<RecurringGroup> {
         val byMerchant = items.groupBy {
-            MerchantNormalizer.normalize(it.note.substringBefore(" · ")) to it.amountPaise
+            MerchantNormalizer.normalize(it.note.substringBefore(" · ")).lowercase() to it.amountPaise
         }
         return byMerchant.mapNotNull { (key, list) ->
             if (list.size < 2) return@mapNotNull null
@@ -50,7 +50,7 @@ object RecurringDetector {
             val last = sorted.last().occurredAt
             val next = last + avgInterval * 24L * 60 * 60 * 1000
             RecurringGroup(
-                merchant = key.first,
+                merchant = MerchantNormalizer.normalize(sorted.first().note.substringBefore(" · ")),
                 amountPaise = key.second,
                 direction = direction,
                 avgIntervalDays = avgInterval,

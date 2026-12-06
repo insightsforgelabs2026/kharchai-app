@@ -120,7 +120,7 @@ object BankParser {
     private val netbankingPattern = Pattern.compile("(?i)\\bnet\\s*banking\\b|\\bonline\\s*banking\\b|\\binternet\\s*banking\\b")
 
     // ---------- Account hint ----------
-    private val accountHintPat = Pattern.compile("(?i)(?:A/c|acct?|card)\\s*(?:no\\.?\\s*)?((?:XX|xX|\\*\\*)?\\*?\\*?\\s*[0-9Xx]{3,6})")
+    private val accountHintPat = Pattern.compile("(?i)(?:A/c|AC|acct?|card)\\s*(?:no\\.?\\s*)?((?:XX|xX|\\*\\*)?\\*?\\*?\\s*[0-9Xx]{3,6})")
 
     // ---------- Balance extraction ----------
     private val balancePatterns = listOf(
@@ -136,7 +136,7 @@ object BankParser {
     private val gstPattern = Pattern.compile("(?i)\\b(gst|gstin|cbic)\\b")
     private val tdsPattern = Pattern.compile("(?i)\\b(tds)\\b")
     private val bankChargesPattern = Pattern.compile("(?i)\\b(charges|fee|commission)\\b")
-    private val aggregatorPattern = Pattern.compile("(?i)(@razorpay|@paytm|@cashfree|@payu).*\\bsettlement\\b")
+    private val aggregatorPattern = Pattern.compile("(?i)(?=.*(@razorpay|@paytm|@cashfree|@payu))(?=.*\\bsettlement\\b)")
     private val vendorPaymentPattern = Pattern.compile("(?i)\\b(neft|rtgs|imps)\\b.*\\b(vendor|supplier|contractor)\\b")
     private val nachEcsPattern = Pattern.compile("(?i)\\b(nach|ecs)\\b")
 
@@ -209,7 +209,7 @@ object BankParser {
     }
 
     private fun parseSignal(sender: String?, text: String, signal: SignalType): ParsedTxn? {
-        val amountPaise = extractAmount(text) ?: return null
+        val amountPaise = extractAmount(text) ?: 0L
         val merchant = extractMerchantFromSignal(text) ?: "Unknown"
         val accountHint = extractAccountHint(text)
         val balance = extractBalance(text)
@@ -348,7 +348,10 @@ object BankParser {
 
     private fun extractMerchantFromSignal(text: String): String? {
         val patterns = listOf(
-            Pattern.compile("(?i)(?:to|at|towards|for)\\s+([A-Za-z0-9\\s&.@-]+?)(?:\\.|\\s+on\\s|\\s+via\\s|\\s+using\\s|$)")
+            // Failed/declined signals: "Payment failed: Kuku FM Rs.199"
+            Pattern.compile("(?i)(?:failed|declined)[:\\s]+([A-Za-z0-9\\s&.@-]+?)(?:\\s+(?:Rs\\.?|INR|₹))"),
+            // Original pattern for "to/at/towards/for MERCHANT"
+            Pattern.compile("(?i)(?:\\bto\\b|\\bat\\b|\\btowards\\b|\\bfor\\b)\\s+([A-Za-z0-9\\s&.@-]+?)(?:\\.|\\s+on\\s|\\s+via\\s|\\s+using\\s|$)")
         )
         for (pat in patterns) {
             val m = pat.matcher(text)
