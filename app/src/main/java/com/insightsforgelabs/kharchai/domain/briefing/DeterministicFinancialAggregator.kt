@@ -211,7 +211,7 @@ class DeterministicFinancialAggregator(
         currency: CurrencySpec
     ): Anomaly? {
         if (trailingTotal == 0L) return null
-        val average = trailingTotal.toBigDecimal().divide(4.toBigDecimal())
+        val average = trailingTotal.toBigDecimal().divide(4.toBigDecimal()).setScale(2)
         // Exact rational form of current > 1.5 * (trailingTotal / 4): 8c > 3t.
         val thresholdComparison = currentSpend.toBigDecimal().multiply(8.toBigDecimal())
             .compareTo(trailingTotal.toBigDecimal().multiply(3.toBigDecimal()))

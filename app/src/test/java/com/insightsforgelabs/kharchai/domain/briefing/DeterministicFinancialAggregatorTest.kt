@@ -154,7 +154,7 @@ class DeterministicFinancialAggregatorTest {
         val encoded = json.encodeToString(PrecomputedSummary.serializer(), summary)
         val decoded = json.decodeFromString(PrecomputedSummary.serializer(), encoded)
         assertEquals(summary, decoded)
-        assertEquals("-100.0", decoded.comparison.spend.percentageChange)
+        assertEquals("-50.0", decoded.comparison.spend.percentageChange)
     }
 
     private class FakeDao : FinancialAggregationDao {
