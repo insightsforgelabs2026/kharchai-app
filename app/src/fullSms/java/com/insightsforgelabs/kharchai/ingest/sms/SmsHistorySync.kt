@@ -43,8 +43,9 @@ class SmsHistorySync(
      * 1. Only processes SMS newer than the last successful sync timestamp.
      * 2. Skips drafts whose (note + amount + date) already exists within ±1 day.
      */
-    suspend fun syncLastMonths(months: Int = 6): SyncReport = withContext(Dispatchers.IO) {
+    suspend fun syncLastMonths(months: Int = 6, onProgress: (String) -> Unit = {}): SyncReport = withContext(Dispatchers.IO) {
         repository.seedCategoryRulesIfNeeded()
+        onProgress("Scanning SMS inbox…")
 
         val now = System.currentTimeMillis()
         val cutoff = now - months * 30L * 24L * 60L * 60L * 1000L
@@ -55,6 +56,7 @@ class SmsHistorySync(
 
         var skipped = 0
         var failed = 0
+        var processed = 0
         val batch = mutableListOf<ExpenseEntity>()
         val importedDates = mutableListOf<Long>()
         val dayMillis = 24L * 60L * 60L * 1000L
@@ -78,6 +80,7 @@ class SmsHistorySync(
             val idxDate = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
 
             while (cursor.moveToNext()) {
+                processed++
                 try {
                     val address = cursor.getString(idxAddress)
                     val body = cursor.getString(idxBody) ?: continue
@@ -150,7 +153,10 @@ class SmsHistorySync(
                         )
                     )
                     importedDates.add(date)
-                    if (batch.size >= 100) flush()
+                    if (batch.size >= 100) {
+                        flush()
+                        onProgress("Processed $processed messages, found ${importedDates.size} transactions…")
+                    }
                 } catch (_: Throwable) {
                     failed++ // per-message isolation: batch continues
                 }
@@ -165,6 +171,7 @@ class SmsHistorySync(
         }
 
         repository.recordSync(count = importedDates.size)
+        onProgress("Sync complete — ${importedDates.size} new transactions")
         SyncReport(imported = importedDates.size, skipped = skipped, failed = failed)
     }
 }

@@ -58,6 +58,7 @@ import com.insightsforgelabs.kharchai.domain.UpdateChecker
 import com.insightsforgelabs.kharchai.domain.UpdateDownloader
 import com.insightsforgelabs.kharchai.domain.UpdateNotifier
 import com.insightsforgelabs.kharchai.ingest.IngestBus
+import com.insightsforgelabs.kharchai.ingest.SyncBridge
 import com.insightsforgelabs.kharchai.ingest.parser.BankParser
 import com.insightsforgelabs.kharchai.ingest.zero.ZeroPermissionIngest
 import com.insightsforgelabs.kharchai.ui.accounts.AccountsScreen
@@ -265,6 +266,31 @@ class MainActivity : ComponentActivity() {
                         StartupErrorScreen(errorText = err)
                     } else {
                         CompositionLocalProvider(LocalAppStrings provides strings) {
+                            val handleSyncSms = {
+                                val ctx = this@MainActivity
+                                if (!SyncBridge.hasPermission(ctx)) {
+                                    androidx.core.app.ActivityCompat.requestPermissions(
+                                        ctx,
+                                        SyncBridge.requiredPermissions(),
+                                        101
+                                    )
+                                    Toast.makeText(ctx, "Grant SMS permission, then tap Sync again", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    lifecycleScope.launch {
+                                        _syncing.value = true
+                                        try {
+                                            val n = SyncBridge.syncHistory(ctx, repository) { }
+                                            Toast.makeText(
+                                                ctx,
+                                                if (n >= 0) "Sync complete — $n new transactions" else "Sync failed — check SMS permission",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } finally {
+                                            _syncing.value = false
+                                        }
+                                    }
+                                }
+                            }
                             KharchAINavHost(
                                 strings = strings,
                                 activationManager = activationManager,
@@ -297,7 +323,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 prefilledNote = prefilledNote,
-                                syncingFlow = syncing
+                                syncingFlow = syncing,
+                                onSyncSmsHistory = handleSyncSms
                             )
                         }
                     }
@@ -410,7 +437,8 @@ fun KharchAINavHost(
     onImportStatement: () -> Unit,
     onHandleShareText: (String) -> Unit,
     prefilledNote: StateFlow<String>,
-    syncingFlow: StateFlow<Boolean> = MutableStateFlow(false)
+    syncingFlow: StateFlow<Boolean> = MutableStateFlow(false),
+    onSyncSmsHistory: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
@@ -537,7 +565,7 @@ fun KharchAINavHost(
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
                 onNavigateToAccounts = { navController.navigate(Screen.Accounts.route) },
                 onNavigateToPlanned = { navController.navigate(Screen.Planned.route) },
-                onSyncSmsHistory = { /* no-op in safe */ },
+                onSyncSmsHistory = onSyncSmsHistory,
                 onImportStatement = onImportStatement,
                 onPasteSms = {
                     val clipboard = androidx.core.content.ContextCompat.getSystemService(navController.context, android.content.ClipboardManager::class.java)
@@ -708,7 +736,7 @@ fun KharchAINavHost(
                         showToast("Updates unavailable in offline flavor")
                     }
                 },
-                onSyncSmsHistory = { /* no-op in safe flavor */ },
+                onSyncSmsHistory = onSyncSmsHistory,
                 onRecategorize = {
                     scope.launch {
                         val n = repository.recategorizeAll()
