@@ -165,6 +165,15 @@ jobs:
         env:
           GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}
 
+      - name: Deploy API to Railway
+        working-directory: api
+        run: |
+          npm install -g --allow-scripts=@railway/cli @railway/cli
+          RAIL=$(find ~/.npm-global /usr/local/lib -name railway -type f -path "*/bin/*" 2>/dev/null | head -1)
+          $RAIL up --detach --service kharchai-api
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+
       - name: Deploy site to Railway
         working-directory: site
         run: |
