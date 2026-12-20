@@ -52,7 +52,7 @@ fun AiScreen(
     val scope = rememberCoroutineScope()
     val cloudTitle = if (onlineEnabled) strings.aiCloudTitle else "Ask AI (offline rules)"
     val cloudDescription = when {
-        onlineEnabled -> "Kimi answers online using your question and anonymized totals. Offline rules answer if the service is unavailable."
+        onlineEnabled -> "Kimi answers online using your question and complete transaction rows, including notes. Offline rules answer if the service is unavailable."
         modelDownloadAvailable -> "Online AI is off. Built-in rules answer on this phone. You can enable online features in Settings."
         else -> "Built-in rules answer on this phone. This build has no Internet permission."
     }

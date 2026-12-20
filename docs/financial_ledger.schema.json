@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kharchai.insightsforgelabs.com/schemas/financial_ledger.schema.json",
+  "title": "KharchAI financial_ledger",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "data_revision", "currency", "transactions"],
+  "properties": {
+    "schema_version": { "const": "2.0" },
+    "data_revision": { "type": "integer", "minimum": 0 },
+    "currency": { "$ref": "#/$defs/currency" },
+    "transactions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/transaction" }
+    }
+  },
+  "$defs": {
+    "currency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "symbol", "minor_unit"],
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 3 },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "minor_unit": { "type": "integer", "minimum": 0, "maximum": 6 }
+      }
+    },
+    "transaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "occurred_at_ts", "updated_at_ts", "revision", "status", "direction",
+        "amount_minor", "tier1_category", "tier2_category", "tier3_subcategory",
+        "merchant_name", "merchant_is_private"
+      ],
+      "properties": {
+        "id": { "type": "integer" },
+        "occurred_at_ts": { "type": "integer" },
+        "updated_at_ts": { "type": "integer" },
+        "revision": { "type": "integer" },
+        "status": { "type": "string" },
+        "direction": { "type": "string" },
+        "amount_minor": { "type": "integer", "minimum": 0 },
+        "tier1_category": { "type": "string" },
+        "tier2_category": { "type": "string" },
+        "tier3_subcategory": { "type": "string" },
+        "merchant_name": { "type": "string" },
+        "merchant_is_private": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -217,7 +217,7 @@ fun SettingsScreen(
                 item {
                     SettingsCard(title = "Online features") {
                         Text(
-                            text = "Allow Kimi AI, telemetry, rule downloads, and automatic update checks. Your question, anonymized totals, and a device identifier may be sent when these features are used. Off by default.",
+                            text = "Allow Kimi AI, telemetry, rule downloads, and automatic update checks. Your question, complete transaction rows including notes, and a device identifier may be sent when these features are used. Off by default.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -1,13 +1,13 @@
-# KharchAI Android — SPEC v0.2.3-friends (single source of truth)
+# KharchAI Android — SPEC v0.2.4-friends (single source of truth)
 
 Offline-first, privacy-first expense tracker for India. Kotlin + Jetpack Compose.
-**Absolute rules:** no analytics/ads/tracking SDKs; no Firebase; offline by default; Android backup disabled in manifest. The safe flavor has no SMS or Internet permission. In fullSms, online AI, operational telemetry, rules, and automatic update checks require explicit opt-in. User-initiated update checks, model downloads, exports, and backups are explicit actions. Raw SMS and transaction notes are never sent.
+**Absolute rules:** no analytics/ads/tracking SDKs; no Firebase; offline by default; Android backup disabled in manifest. The safe flavor has no SMS or Internet permission. In fullSms, online AI, operational telemetry, rules, and automatic update checks require explicit opt-in. User-initiated update checks, model downloads, exports, and backups are explicit actions. Raw SMS is never sent. Complete transaction rows, including notes, are sent only through the explicitly enabled online AI path.
 
 ## Tech stack & config
 - Kotlin 2.x, Jetpack Compose (BOM 2024.x), Material 3, minSdk 26, target/compileSdk 34, arm64-first
 - Gradle Kotlin DSL. Package: `com.insightsforgelabs.kharchai`
 - Deps: Compose BOM, material3, navigation-compose, lifecycle-viewmodel-compose, Room (+KSP), SQLCipher for Android (net.zetetic:sqlcipher-android), kotlinx-coroutines, DataStore preferences. Nothing else.
-- versionName "0.2.3-friends", versionCode 27; database version 5 with transaction direction stored on each expense
+- versionName "0.2.4-friends", versionCode 28; database version 5 with transaction direction stored on each expense
 
 ## Module boundaries (files owned per agent — no overlap)
 
@@ -48,7 +48,7 @@ Files:
 - Unit-test-style doc comment block in BankParser.kt with ≥10 sample real-world SMS formats covered.
 
 ## AI model and online behavior
-Built-in deterministic answers work offline in both flavors. fullSms can download the Qwen model file after an explicit tap, with working cancellation/retry/delete, but on-device inference is not wired in this build. Optional online Kimi answers use the user's question plus anonymized aggregates only after opt-in; offline rules remain the fallback. playProtectSafe shows only offline-rule answers and no model download.
+Built-in deterministic answers work offline in both flavors. fullSms can download the Qwen model file after an explicit tap, with working cancellation/retry/delete, but on-device inference is not wired in this build. Optional online Kimi answers use the user's question plus every expense, upcoming-payment, and failed-payment row with all columns after opt-in; offline rules remain the fallback. playProtectSafe shows only offline-rule answers and no model download.
 
 ## Quality bar
 - Everything must compile conceptually: imports complete, no pseudo-code, no "// rest here".
@@ -57,30 +57,23 @@ Built-in deterministic answers work offline in both flavors. fullSms can downloa
 - Confirmed financial aggregates exclude drafts and update continuously from Room. Amount entry uses integer minor units.
 - Portable backups include every financial table, use passphrase-derived AES-GCM, and restore inside one transaction.
 
-## Deterministic financial briefing module
+## Row-level financial briefing module
 
-Additive, isolated module under `domain/briefing` plus `data/dao/FinancialAggregationDao.kt` and
+Additive, isolated module under `domain/briefing` plus `data/dao/FinancialTransactionDao.kt` and
 `data/model/FinancialTransactionEntity.kt`. It targets a `financial_transactions` table with the
-exact ledger contract in the entity; it is not registered in the existing v4 database and therefore
+exact ledger contract in the entity; it is not registered in the existing v5 database and therefore
 does not change current app behavior or require a migration.
 
-- SQL is parameterized and filters `status = 'SUCCESS'` and `tier1_category != 'Internal Transfer'`
-  before grouping. Amounts are non-negative INTEGER minor units. `direction` is `DEBIT` or `CREDIT`;
-  both period bounds are inclusive.
-- DAO rows cover current, previous, and exactly four trailing periods. Grouping keys are the three
-  category levels and raw merchant name. SQL returns only integer sums/counts.
-- Application code computes totals, net cash flow (income minus spend), absolute deltas, one-decimal
-  percentage changes (null for a zero prior baseline), top three categories/merchants, and anomalies.
-- An anomaly is current spend strictly greater than 1.5 times the trailing four-period arithmetic
-  mean. Missing trailing rows count as zero within the mean; a zero total trailing baseline produces
-  no anomaly. BigDecimal is used for division/comparison; no Double or Float is permitted.
-- `PrecomputedSummary` is the sole LLM input. It contains integer minor units, exact formatted display
-  strings, safe merchant labels, and no SMS text, notes, account identifiers, or raw private merchant
-  names. Private merchants and identifier-like labels are rendered as `Private merchant`.
-- `generateBriefingIfNeeded(summaryJson, forceRefresh)` calls an injected LLM only for a new ledger
+- SQL selects every transaction row without status, category, direction, or privacy filtering. Rows are
+  ordered by occurrence timestamp and ID. The revision query covers the complete table.
+- Application code performs no totals, deltas, percentages, rankings, grouping, or anomaly aggregation
+  for this pipeline. Every row and every ledger column is serialized independently.
+- `FinancialLedger` is the sole LLM input. It contains integer minor units, currency metadata, and complete
+  transaction entities. Equal amounts, merchants, categories, or timestamps remain separate rows when IDs differ.
+- `generateBriefingIfNeeded(ledgerJson, forceRefresh)` calls an injected LLM only for a new ledger
   revision or explicit refresh. Unchanged input returns the cached narrative. LLM failure/offline
-  returns the deterministic fallback. The fallback performs no arithmetic and repeats display values.
-- JSON schema: `docs/precomputed_summary.schema.json`. Runtime prompt:
+  returns a fixed fallback without calculating financial metrics.
+- JSON schema: `docs/financial_ledger.schema.json`. Runtime prompt:
   `domain/briefing/RuntimeSystemPrompt.kt`.
-- Tests cover arithmetic, zero baselines, top-three ordering/ties, four-period anomalies, privacy,
+- Tests cover complete row/column preservation, duplicate values, unfiltered statuses and categories,
   serialization, LLM gating, and fallback output.

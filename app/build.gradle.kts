@@ -13,8 +13,8 @@ android {
         applicationId = "com.insightsforgelabs.kharchai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 27
-        versionName = "0.2.3-friends"
+        versionCode = 28
+        versionName = "0.2.4-friends"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

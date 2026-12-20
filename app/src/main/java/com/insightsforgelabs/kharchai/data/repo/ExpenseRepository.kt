@@ -531,23 +531,14 @@ class ExpenseRepository(
     // ---------- AI / Briefing ----------
 
     suspend fun buildAiContextJson(): org.json.JSONObject = withContext(Dispatchers.IO) {
-        val all = expenseDao.exportAll().filter { !it.isDraft }
-        val summary = computeSummary(all)
-        val upcoming = upcomingPaymentDao.getActive()
-        val failed = failedPaymentEventDao.getOpen()
-        org.json.JSONObject()
-            .put("this_month_total_rupees", summary.totalThisMonthPaise / 100.0)
-            .put("this_month_income_rupees", summary.incomeThisMonthPaise / 100.0)
-            .put("this_month_refunds_rupees", summary.refundThisMonthPaise / 100.0)
-            .put("this_month_transfers_rupees", summary.transferThisMonthPaise / 100.0)
-            .put("runway_left_rupees", summary.runwayThisMonthPaise / 100.0)
-            .put("next_month_forecast_rupees", summary.forecastNextMonthPaise / 100.0)
-            .put("upcoming_count", upcoming.size)
-            .put("failed_count", failed.size)
-            .put("top_categories_rupees", org.json.JSONObject(
-                summary.byCategory.entries.sortedByDescending { it.value }.take(8).associate { it.key to (it.value / 100.0) }))
-            .put("suggestions", org.json.JSONArray(
-                summary.suggestions.take(3).map { it.title }))
+        val expenses = expenseDao.exportAll()
+        val upcoming = upcomingPaymentDao.getAll()
+        val failed = failedPaymentEventDao.getAll()
+        org.json.JSONObject(com.insightsforgelabs.kharchai.domain.AiContextSerializer.serialize(
+            expenses = expenses,
+            upcomingPayments = upcoming,
+            failedPaymentEvents = failed
+        ))
     }
 
     suspend fun buildLocalBriefing(): List<String> = withContext(Dispatchers.IO) {

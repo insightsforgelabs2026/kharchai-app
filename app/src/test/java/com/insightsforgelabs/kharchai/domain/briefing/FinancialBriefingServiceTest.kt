@@ -1,5 +1,6 @@
 package com.insightsforgelabs.kharchai.domain.briefing
 
+import com.insightsforgelabs.kharchai.data.model.FinancialTransactionEntity
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -11,22 +12,22 @@ class FinancialBriefingServiceTest {
     private val json = Json
 
     @Test
-    fun `llm is called only for new revisions or forced refresh`() = runTest {
+    fun `llm receives unchanged row-level json only for new revisions or forced refresh`() = runTest {
         var calls = 0
         var receivedPrompt = ""
         var receivedJson = ""
         val service = FinancialBriefingService(
-            llmClient = { prompt, summaryJson ->
+            llmClient = { prompt, ledgerJson ->
                 calls++
                 receivedPrompt = prompt
-                receivedJson = summaryJson
+                receivedJson = ledgerJson
                 "Narration $calls"
             },
             cache = InMemoryBriefingCache(),
             json = json
         )
-        val revision1 = summaryJson(1, previousSpend = 10_000)
-        val revision2 = summaryJson(2, previousSpend = 10_000)
+        val revision1 = ledgerJson(1)
+        val revision2 = ledgerJson(2)
 
         val first = service.generateBriefingIfNeeded(revision1, forceRefresh = false)
         val unchanged = service.generateBriefingIfNeeded(revision1, forceRefresh = false)
@@ -41,26 +42,23 @@ class FinancialBriefingServiceTest {
         assertEquals("Narration 3", forced.text)
         assertEquals(RuntimeSystemPrompt.TEXT, receivedPrompt)
         assertEquals(revision2, receivedJson)
+        assertTrue(receivedJson.contains("Private merchant name"))
+        assertTrue(receivedJson.contains("merchant_is_private"))
     }
 
     @Test
-    fun `offline llm returns exact fallback with no baseline invented`() = runTest {
+    fun `offline llm returns fallback without calculating aggregates`() = runTest {
         val service = FinancialBriefingService(
             llmClient = { _, _ -> throw IllegalStateException("offline") },
             cache = InMemoryBriefingCache(),
             json = json
         )
-        val result = service.generateBriefingIfNeeded(
-            summaryJson(7, previousSpend = 0),
-            forceRefresh = false
-        )
+        val result = service.generateBriefingIfNeeded(ledgerJson(7), forceRefresh = false)
 
         assertEquals(BriefingSource.FALLBACK, result.source)
-        assertTrue(result.text.contains("₹125.00"))
-        assertTrue(result.text.contains("there is no prior baseline"))
-        assertTrue(result.text.contains("Groceries > Daily > General"))
-        assertTrue(result.text.contains("Public Store"))
-        assertFalse(result.text.contains("null"))
+        assertEquals(ExactFallbackBriefing.render(), result.text)
+        assertFalse(result.text.contains("125"))
+        assertFalse(result.text.contains("total", ignoreCase = true))
     }
 
     @Test
@@ -72,7 +70,10 @@ class FinancialBriefingServiceTest {
             json = json
         )
         val result = service.generateBriefingIfNeeded(
-            summaryJson(0, previousSpend = 0),
+            json.encodeToString(
+                FinancialLedger.serializer(),
+                FinancialLedger("2.0", 0, CurrencySpec("INR", "₹", 2), emptyList())
+            ),
             forceRefresh = false
         )
         assertEquals(0, calls)
@@ -80,50 +81,27 @@ class FinancialBriefingServiceTest {
         assertEquals(BriefingSource.FALLBACK, result.source)
     }
 
-    private fun summaryJson(revision: Long, previousSpend: Long): String {
-        val summary = PrecomputedSummary(
+    private fun ledgerJson(revision: Long): String {
+        val ledger = FinancialLedger(
             dataRevision = revision,
             currency = CurrencySpec("INR", "₹", 2),
-            currentPeriod = PeriodWindow(1000, 1999),
-            previousPeriod = PeriodWindow(0, 999),
-            current = totals(spend = 12_500, income = 20_000, net = 7_500, count = 2),
-            previous = totals(
-                spend = previousSpend,
-                income = 0,
-                net = -previousSpend,
-                count = if (previousSpend == 0L) 0 else 1
-            ),
-            comparison = ComparisonMetrics(
-                spend = DeltaMetric(2_500, "+₹25.00", "25.0", "+25.0%"),
-                income = DeltaMetric(20_000, "+₹200.00", null, null),
-                netCashFlow = DeltaMetric(7_500, "+₹75.00", null, null)
-            ),
-            topCategories = listOf(
-                RankedCategory(
-                    name = "Groceries > Daily > General",
+            transactions = listOf(
+                FinancialTransactionEntity(
+                    id = 1,
+                    occurredAtTs = 1_000,
+                    updatedAtTs = 1_100,
+                    revision = revision,
+                    status = "SUCCESS",
+                    direction = "DEBIT",
+                    amountMinor = 12_500,
                     tier1Category = "Groceries",
                     tier2Category = "Daily",
                     tier3Subcategory = "General",
-                    spendMinor = 12_500,
-                    spendDisplay = "₹125.00",
-                    transactionCount = 1
+                    merchantName = "Private merchant name",
+                    merchantIsPrivate = true
                 )
-            ),
-            topMerchants = listOf(
-                RankedMerchant("Public Store", 12_500, "₹125.00", 1)
-            ),
-            anomalies = emptyList()
+            )
         )
-        return json.encodeToString(PrecomputedSummary.serializer(), summary)
+        return json.encodeToString(FinancialLedger.serializer(), ledger)
     }
-
-    private fun totals(spend: Long, income: Long, net: Long, count: Long) = MetricTotals(
-        totalSpendMinor = spend,
-        totalSpendDisplay = "₹125.00",
-        totalIncomeMinor = income,
-        totalIncomeDisplay = "₹200.00",
-        netCashFlowMinor = net,
-        netCashFlowDisplay = "₹75.00",
-        transactionCount = count
-    )
 }

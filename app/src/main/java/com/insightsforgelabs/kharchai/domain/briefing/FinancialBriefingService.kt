@@ -3,7 +3,7 @@ package com.insightsforgelabs.kharchai.domain.briefing
 import kotlinx.serialization.json.Json
 
 fun interface BriefingLlmClient {
-    suspend fun narrate(systemPrompt: String, precomputedSummaryJson: String): String
+    suspend fun narrate(systemPrompt: String, ledgerJson: String): String
 }
 
 data class CachedBriefing(val dataRevision: Long, val narrative: String)
@@ -34,85 +34,39 @@ class FinancialBriefingService(
     private val cache: BriefingCache,
     private val json: Json = Json
 ) {
-    /**
-     * The injected LLM receives only summaryJson. Raw transactions never enter this boundary.
-     */
     suspend fun generateBriefingIfNeeded(
-        summaryJson: String,
+        ledgerJson: String,
         forceRefresh: Boolean
     ): BriefingResult {
-        val summary = json.decodeFromString(PrecomputedSummary.serializer(), summaryJson)
+        val ledger = json.decodeFromString(FinancialLedger.serializer(), ledgerJson)
         val cached = cache.read()
-        val hasNewTransactions = summary.dataRevision > (cached?.dataRevision ?: 0L)
+        val hasNewTransactions = ledger.dataRevision > (cached?.dataRevision ?: 0L)
 
         if (!forceRefresh && !hasNewTransactions) {
             return if (cached != null) {
                 BriefingResult(cached.narrative, BriefingSource.CACHED, generated = false)
             } else {
                 BriefingResult(
-                    ExactFallbackBriefing.render(summary),
+                    ExactFallbackBriefing.render(),
                     BriefingSource.FALLBACK,
                     generated = false
                 )
             }
         }
 
+        val fallback = ExactFallbackBriefing.render()
         val narrative = try {
-            llmClient.narrate(RuntimeSystemPrompt.TEXT, summaryJson).trim()
-                .ifBlank { ExactFallbackBriefing.render(summary) }
+            llmClient.narrate(RuntimeSystemPrompt.TEXT, ledgerJson).trim().ifBlank { fallback }
         } catch (_: Exception) {
-            ExactFallbackBriefing.render(summary)
+            fallback
         }
-        val source = if (narrative == ExactFallbackBriefing.render(summary)) {
-            BriefingSource.FALLBACK
-        } else {
-            BriefingSource.LLM
-        }
-        cache.write(CachedBriefing(summary.dataRevision, narrative))
+        val source = if (narrative == fallback) BriefingSource.FALLBACK else BriefingSource.LLM
+        cache.write(CachedBriefing(ledger.dataRevision, narrative))
         return BriefingResult(narrative, source, generated = true)
     }
 }
 
 object ExactFallbackBriefing {
-    fun render(summary: PrecomputedSummary): String {
-        val bullets = mutableListOf<String>()
-        val spendComparison = if (
-            summary.previous.totalSpendMinor == 0L ||
-            summary.comparison.spend.percentageDisplay == null
-        ) {
-            "there is no prior baseline"
-        } else {
-            "previous spend was ${summary.previous.totalSpendDisplay} and the change was " +
-                "${summary.comparison.spend.percentageDisplay}"
-        }
-        bullets += "Overall spend was ${summary.current.totalSpendDisplay}; $spendComparison."
-
-        val category = summary.topCategories.firstOrNull()
-        val merchant = summary.topMerchants.firstOrNull()
-        bullets += when {
-            category != null && merchant != null ->
-                "The biggest spending drivers were ${category.name} at ${category.spendDisplay} " +
-                    "and ${merchant.merchantLabel} at ${merchant.spendDisplay}."
-            category != null ->
-                "The biggest spending category was ${category.name} at ${category.spendDisplay}."
-            merchant != null ->
-                "The biggest spending merchant was ${merchant.merchantLabel} at ${merchant.spendDisplay}."
-            else -> "No successful spending categories or merchants are present in this period."
-        }
-
-        if (summary.anomalies.isNotEmpty()) {
-            bullets += summary.anomalies.joinToString(
-                prefix = "Flagged spending spikes: ",
-                postfix = ".",
-                separator = "; "
-            ) {
-                "${it.name} at ${it.currentSpendDisplay}, versus a trailing four-period average " +
-                    "of ${it.trailingFourPeriodAverageDisplay} (${it.observedMultiple})"
-            }
-        }
-
-        bullets += "Income was ${summary.current.totalIncomeDisplay} and net cash flow was " +
-            "${summary.current.netCashFlowDisplay}."
-        return bullets.joinToString("\n") { "- $it" }
-    }
+    fun render(): String =
+        "A detailed briefing needs the AI service. Your transaction rows remain saved on this device."
 }
