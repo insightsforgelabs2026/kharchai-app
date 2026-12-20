@@ -361,11 +361,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStop() {
-        pinVerified.value = false
-        super.onStop()
-    }
-
     override fun onResume() {
         super.onResume()
         if (!BuildConfig.SMS_INGEST_ENABLED || !SyncBridge.hasPermission(this)) return
