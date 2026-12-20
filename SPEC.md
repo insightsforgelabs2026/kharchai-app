@@ -1,20 +1,20 @@
-# KharchAI Android — SPEC v0.1.0-friends (single source of truth)
+# KharchAI Android — SPEC v0.2.3-friends (single source of truth)
 
 Offline-first, privacy-first expense tracker for India. Kotlin + Jetpack Compose.
-**Absolute rules:** no analytics/ads/tracking SDKs; no Firebase; all data on-device; only network use = optional update check (static JSON GET) + optional AI model download (stub in v0.1). Android backup disabled in manifest.
+**Absolute rules:** no analytics/ads/tracking SDKs; no Firebase; offline by default; Android backup disabled in manifest. The safe flavor has no SMS or Internet permission. In fullSms, online AI, operational telemetry, rules, and automatic update checks require explicit opt-in. User-initiated update checks, model downloads, exports, and backups are explicit actions. Raw SMS and transaction notes are never sent.
 
 ## Tech stack & config
 - Kotlin 2.x, Jetpack Compose (BOM 2024.x), Material 3, minSdk 26, target/compileSdk 34, arm64-first
 - Gradle Kotlin DSL. Package: `com.insightsforgelabs.kharchai`
 - Deps: Compose BOM, material3, navigation-compose, lifecycle-viewmodel-compose, Room (+KSP), SQLCipher for Android (net.zetetic:sqlcipher-android), kotlinx-coroutines, DataStore preferences. Nothing else.
-- versionName "0.1.0-friends", versionCode 1
+- versionName "0.2.3-friends", versionCode 27; database version 5 with transaction direction stored on each expense
 
 ## Module boundaries (files owned per agent — no overlap)
 
 ### Agent DATA — owns: gradle files, manifest, `data/`, `domain/`
 Files:
 - `settings.gradle.kts`, `build.gradle.kts` (root), `app/build.gradle.kts`, `app/proguard-rules.pro`, `gradle.properties`, `.gitignore`
-- `app/src/main/AndroidManifest.xml` — permissions: RECEIVE_SMS, READ_SMS, POST_NOTIFICATIONS, RECORD_AUDIO(optional), INTERNET; `android:allowBackup="false"`, `android:fullBackupContent="false"`; receivers for SMS; NotificationListenerService declaration; single MainActivity (exported, launcher).
+- `app/src/main/AndroidManifest.xml` — POST_NOTIFICATIONS only in the common manifest; fullSms adds RECEIVE_SMS, READ_SMS, INTERNET, ACCESS_NETWORK_STATE, and REQUEST_INSTALL_PACKAGES; `android:allowBackup="false"`, `android:fullBackupContent="false"`; receivers for SMS; NotificationListenerService declaration; single MainActivity (exported, launcher).
 - `data/db/` — `KharchaiDatabase` (Room over SQLCipher, passphrase from Android Keystore via `data/security/KeyStoreManager`), entities below, DAOs below.
 - `data/model/` — entities:
   - `ExpenseEntity(id: Long, amountPaise: Long, category: String, note: String, source: String /*manual|sms|notification|voice*/, occurredAt: Long, profileId: Long, isDraft: Boolean)`
@@ -47,13 +47,15 @@ Files:
 - `ingest/permissions/PermissionFlows.kt` — helpers checking/requesting SMS + notification-listener access (settings intent for listener), all optional.
 - Unit-test-style doc comment block in BankParser.kt with ≥10 sample real-world SMS formats covered.
 
-## AI model (v0.1 scope = stub)
-AiScreen shows: explanation copy ("Qwen model, ~400–500 MB, one-time download, then fully offline"), disabled "Download" button with "Coming in beta update" note. No actual download code in v0.1.
+## AI model and online behavior
+Built-in deterministic answers work offline in both flavors. fullSms can download the Qwen model file after an explicit tap, with working cancellation/retry/delete, but on-device inference is not wired in this build. Optional online Kimi answers use the user's question plus anonymized aggregates only after opt-in; offline rules remain the fallback. playProtectSafe shows only offline-rule answers and no model download.
 
 ## Quality bar
 - Everything must compile conceptually: imports complete, no pseudo-code, no "// rest here".
 - Comments minimal and meaningful. Package structure exactly as above.
-- Do NOT add dependencies beyond the list. Do NOT add network calls beyond UpdateChecker.
+- Network calls are limited to the consented/documented AI, telemetry, rules, update, and model-download paths.
+- Confirmed financial aggregates exclude drafts and update continuously from Room. Amount entry uses integer minor units.
+- Portable backups include every financial table, use passphrase-derived AES-GCM, and restore inside one transaction.
 
 ## Deterministic financial briefing module
 

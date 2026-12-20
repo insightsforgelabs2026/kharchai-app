@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -51,14 +54,10 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
       - name: apksigner verify playProtectSafe
-        run: |
-          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs \
-            app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk
+        run: "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk
 
       - name: apksigner verify fullSms
-        run: |
-          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs \
-            app/build/outputs/apk/fullSms/release/app-fullSms-release.apk
+        run: "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs app/build/outputs/apk/fullSms/release/app-fullSms-release.apk
 
       - name: Run unit tests (both flavors)
         run: gradle testPlayProtectSafeDebugUnitTest testFullSmsDebugUnitTest --no-daemon
@@ -75,124 +74,51 @@ jobs:
           name: kharchai-fullSms-release
           path: app/build/outputs/apk/fullSms/release/app-fullSms-release.apk
 
-      - name: Publish APKs to website repo
+      - name: Publish update channel
         run: |
           VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           VC=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
-          SAFE_APK="app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk"
-          FULL_APK="app/build/outputs/apk/fullSms/release/app-fullSms-release.apk"
           SAFE_NAME="kharchai-playProtectSafe-${VER}-safe.apk"
           FULL_NAME="kharchai-fullSms-${VER}.apk"
-
-          echo "Publishing $SAFE_NAME (PRIMARY — Play Protect safe, offline)"
-          echo "Also publishing $FULL_NAME (requires ADB or developer-verified installation)"
-
-          git clone --depth 1 "https://x-access-token:${GH_PUSH_TOKEN}@github.com/insightsforgelabs2026/kharchai-site.git" site
-
-          cp "$SAFE_APK" "site/apk/$SAFE_NAME"
-          cp "$FULL_APK" "site/apk/$FULL_NAME"
-
-          # Flavor-specific metadata: neither build may ever select the other's APK.
-          cat > site/apk/latest.json <<EOF
+          mkdir -p updates
+          cp app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk "updates/$SAFE_NAME"
+          cp app/build/outputs/apk/fullSms/release/app-fullSms-release.apk "updates/$FULL_NAME"
+          cat > updates/latest.json <<EOF
           {
             "versionName": "${VER}-safe",
             "versionCode": ${VC},
-            "apkUrl": "https://kharchai-api-production.up.railway.app/apk/$SAFE_NAME",
             "flavor": "playProtectSafe",
+            "apkUrl": "https://raw.githubusercontent.com/insightsforgelabs2026/kharchai-app/main/updates/$SAFE_NAME",
             "fullSmsVersionName": "${VER}",
             "fullSmsVersionCode": ${VC},
-            "fullSmsApkUrl": "https://kharchai-api-production.up.railway.app/apk/$FULL_NAME",
+            "fullSmsApkUrl": "https://raw.githubusercontent.com/insightsforgelabs2026/kharchai-app/main/updates/$FULL_NAME",
             "build": ${{ github.run_number }}
           }
           EOF
-
-          cat > site/api/latest.json <<EOF
-          {
-            "versionName": "${VER}-safe",
-            "versionCode": ${VC},
-            "apkUrl": "https://kharchai-api-production.up.railway.app/apk/$SAFE_NAME",
-            "flavor": "playProtectSafe",
-            "fullSmsVersionName": "${VER}",
-            "fullSmsVersionCode": ${VC},
-            "fullSmsApkUrl": "https://kharchai-api-production.up.railway.app/apk/$FULL_NAME"
-          }
-          EOF
-
-          SAFE_URL="https://kharchai-api-production.up.railway.app/apk/$SAFE_NAME"
-          sed -i -E "s|https://[^\"]+/apk/[^\"]+\.apk|$SAFE_URL|g" site/index.html site/download.html
-          sed -i -E "s|<tr><td>Version</td><td>v[^<]+</td></tr>|<tr><td>Version</td><td>v${VER}-safe</td></tr>|" site/download.html
-
-          test "$(grep -oP '"versionName": "\K[^"]+' site/apk/latest.json)" = "${VER}-safe"
-          test "$(grep -oP '"fullSmsVersionName": "\K[^"]+' site/apk/latest.json)" = "${VER}"
-          grep -q "$SAFE_NAME" site/index.html
-          grep -q "$SAFE_NAME" site/download.html
-          grep -q "v${VER}-safe" site/download.html
-
-          cd site
           git config user.email "hello@insightsforgelabs.com"
           git config user.name "KharchAI CI"
-          git add "apk/$SAFE_NAME" "apk/$FULL_NAME" apk/latest.json api/latest.json index.html download.html
-          git commit -m "APK $VER build ${{ github.run_number }} — playProtectSafe + fullSms" || echo "no changes"
+          git add updates
+          git commit -m "Publish APK $VER [skip ci]" || echo "no changes"
           git push
-        env:
-          GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}
 
-      - name: Publish update metadata and APKs to API repo
+      - name: Verify live update channel
         run: |
           VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           VC=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
-          git clone --depth 1 "https://x-access-token:${GH_PUSH_TOKEN}@github.com/insightsforgelabs2026/kharchai-api.git" api
-          mkdir -p api/apk
-          cp app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk "api/apk/kharchai-playProtectSafe-${VER}-safe.apk"
-          cp app/build/outputs/apk/fullSms/release/app-fullSms-release.apk "api/apk/kharchai-fullSms-${VER}.apk"
-          cat > api/data/latest.json <<EOF
-          {
-            "versionName": "${VER}-safe",
-            "versionCode": ${VC},
-            "flavor": "playProtectSafe",
-            "apkUrl": "https://kharchai-api-production.up.railway.app/apk/kharchai-playProtectSafe-${VER}-safe.apk",
-            "fullSmsVersionName": "${VER}",
-            "fullSmsVersionCode": ${VC},
-            "fullSmsApkUrl": "https://kharchai-api-production.up.railway.app/apk/kharchai-fullSms-${VER}.apk"
-          }
-          EOF
-          cd api
-          git config user.email "hello@insightsforgelabs.com"
-          git config user.name "KharchAI CI"
-          git add data/latest.json apk
-          git commit -m "Publish APK $VER build ${{ github.run_number }}" || echo "no changes"
-          git push
-        env:
-          GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}
-
-      - name: Deploy API to Railway
-        working-directory: api
-        run: |
-          npm install -g --allow-scripts=@railway/cli @railway/cli
-          RAIL=$(find ~/.npm-global /usr/local/lib -name railway -type f -path "*/bin/*" 2>/dev/null | head -1)
-          $RAIL up --detach --service kharchai-api
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-
-      - name: Deploy site to Railway
-        working-directory: site
-        run: |
-          npm install -g --allow-scripts=@railway/cli @railway/cli
-          RAIL=$(find ~/.npm-global /usr/local/lib -name railway -type f -path "*/bin/*" 2>/dev/null | head -1)
-          $RAIL up --detach --service d612b59c-aaa0-4b01-84a4-077455f863ed
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-
-      - name: Verify live update manifest
-        working-directory: site
-        run: |
-          VER=$(grep -oP 'versionName = "\K[^"]+' ../app/build.gradle.kts)
-          VC=$(grep -oP 'versionCode = \K[0-9]+' ../app/build.gradle.kts)
-          curl -fsSL "https://kharchai-api-production.up.railway.app/api/update/latest" -o live-safe.json
-          test "$(jq -r '.versionName' live-safe.json)" = "${VER}-safe"
-          test "$(jq -r '.versionCode' live-safe.json)" = "${VC}"
-          test "$(jq -r '.fullSmsVersionName' live-safe.json)" = "${VER}"
-          test "$(jq -r '.fullSmsVersionCode' live-safe.json)" = "${VC}"
-          curl -fsSL "https://kharchai.insightsforgelabs.com/apk/latest.json" -o live-domain.json
-          test "$(jq -r '.versionName' live-domain.json)" = "${VER}-safe"
-          test "$(jq -r '.versionCode' live-domain.json)" = "${VC}"
+          for attempt in $(seq 1 24); do
+            curl -fsSL "https://raw.githubusercontent.com/insightsforgelabs2026/kharchai-app/main/updates/latest.json" -o live.json
+            if [ "$(jq -r '.versionName' live.json)" = "${VER}-safe" ] && \
+               [ "$(jq -r '.versionCode' live.json)" = "${VC}" ] && \
+               [ "$(jq -r '.fullSmsVersionName' live.json)" = "${VER}" ] && \
+               [ "$(jq -r '.fullSmsVersionCode' live.json)" = "${VC}" ]; then
+              break
+            fi
+            if [ "$attempt" = "24" ]; then
+              echo "Live update manifest does not match the release"
+              exit 1
+            fi
+            sleep 5
+          done
+          for url in $(jq -r '.apkUrl, .fullSmsApkUrl' live.json); do
+            curl -fsSI "$url" | head -n 1
+          done
