@@ -27,6 +27,15 @@ class FailedPayTrackerTest {
     }
 
     @Test
+    fun `drafts and refunds do not resolve failed debit`() {
+        val event = FailedPaymentEventEntity(id = 1, amountPaise = 199_00, merchant = "Kuku FM", ts = 1000)
+        val draft = ExpenseEntity(amountPaise = 199_00, category = "Entertainment", note = "Kuku FM", source = "sms", occurredAt = 2000, profileId = 1, isDraft = true)
+        val refund = draft.copy(isDraft = false, txnType = "REFUND")
+        assertFalse(FailedPayTracker.shouldResolve(event, listOf(draft)))
+        assertFalse(FailedPayTracker.shouldResolve(event, listOf(refund)))
+    }
+
+    @Test
     fun `resolves on cancellation merchant match`() {
         val event = FailedPaymentEventEntity(id = 1, amountPaise = 199_00, merchant = "Kuku FM", ts = 1000)
         assertTrue(FailedPayTracker.shouldResolveByCancel(event, listOf("Kuku FM")))

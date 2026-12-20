@@ -44,10 +44,18 @@ fun AiScreen(
     modelManager: ModelManager,
     onBack: () -> Unit,
     onAsk: (suspend (String) -> String)? = null,
+    onlineEnabled: Boolean = false,
+    modelDownloadAvailable: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val status by modelManager.status.collectAsState()
     val scope = rememberCoroutineScope()
+    val cloudTitle = if (onlineEnabled) strings.aiCloudTitle else "Ask AI (offline rules)"
+    val cloudDescription = when {
+        onlineEnabled -> "Kimi answers online using your question and anonymized totals. Offline rules answer if the service is unavailable."
+        modelDownloadAvailable -> "Online AI is off. Built-in rules answer on this phone. You can enable online features in Settings."
+        else -> "Built-in rules answer on this phone. This build has no Internet permission."
+    }
 
     Scaffold(
         topBar = {
@@ -81,12 +89,12 @@ fun AiScreen(
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Text(
-                            text = strings.aiCloudTitle,
+                            text = cloudTitle,
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = strings.aiCloudDesc,
+                            text = cloudDescription,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -129,7 +137,8 @@ fun AiScreen(
                 }
             }
 
-            // 2) Optional offline pack — for users who want fully on-device AI.
+            // 2) Optional offline pack — download starts only after an explicit tap.
+            if (modelDownloadAvailable) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -174,7 +183,7 @@ fun AiScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             OutlinedButton(
-                                onClick = { scope.launch { modelManager.delete() } },
+                                onClick = { scope.launch { modelManager.cancel() } },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(strings.cancel)
@@ -210,6 +219,7 @@ fun AiScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

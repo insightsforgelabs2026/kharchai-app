@@ -28,6 +28,7 @@ object UpdateDownloader {
             .setDescription("Downloading update in background…")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, APK_NAME)
+            .setMimeType("application/vnd.android.package-archive")
         val downloadId = dm.enqueue(request)
 
         val receiver = object : BroadcastReceiver() {

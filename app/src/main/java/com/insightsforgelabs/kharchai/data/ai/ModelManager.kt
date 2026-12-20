@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Call
 import okhttp3.Request
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -34,6 +35,9 @@ class ModelManager(private val context: Context) {
     private val modelFile: File get() = File(modelDir, MODEL_FILE_NAME)
     private val partFile: File get() = File(modelDir, "$MODEL_FILE_NAME.part")
 
+    @Volatile private var activeCall: Call? = null
+    @Volatile private var cancelRequested = false
+
     private val _status = MutableStateFlow<ModelStatus>(
         if (modelFile.exists() && modelFile.length() > 0) ModelStatus.Downloaded(modelFile.length())
         else ModelStatus.NotDownloaded
@@ -47,10 +51,13 @@ class ModelManager(private val context: Context) {
             _status.value = ModelStatus.Downloaded(modelFile.length())
             return@withContext
         }
+        cancelRequested = false
         try {
             modelDir.mkdirs()
             val request = Request.Builder().url(MODEL_URL).build()
-            client.newCall(request).execute().use { response ->
+            val call = client.newCall(request)
+            activeCall = call
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     _status.value = ModelStatus.Error("Server returned ${response.code}")
                     return@withContext
@@ -91,8 +98,17 @@ class ModelManager(private val context: Context) {
             throw ce
         } catch (t: Throwable) {
             partFile.delete()
-            _status.value = ModelStatus.Error(t.message ?: "Download failed")
+            _status.value = if (cancelRequested) ModelStatus.NotDownloaded else ModelStatus.Error(t.message ?: "Download failed")
+        } finally {
+            activeCall = null
         }
+    }
+
+    suspend fun cancel() = withContext(Dispatchers.IO) {
+        cancelRequested = true
+        activeCall?.cancel()
+        partFile.delete()
+        _status.value = ModelStatus.NotDownloaded
     }
 
     suspend fun delete() = withContext(Dispatchers.IO) {

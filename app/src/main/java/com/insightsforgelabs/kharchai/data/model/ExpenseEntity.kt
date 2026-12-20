@@ -23,5 +23,7 @@ data class ExpenseEntity(
     val txnType: String = "EXPENSE", // EXPENSE, INCOME, REFUND, TRANSFER
     @ColumnInfo(defaultValue = "UNKNOWN")
     val paymentMode: String = "UNKNOWN", // UPI, CREDIT_CARD, DEBIT_CARD, NEFT, IMPS, ATM, NETBANKING, UNKNOWN
+    @ColumnInfo(defaultValue = "DEBIT")
+    val direction: String = "DEBIT",
     val accountId: Long? = null
 )

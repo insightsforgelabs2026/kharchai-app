@@ -89,7 +89,7 @@ fun PlannedScreen(
             // Upcoming list
             if (upcoming.isNotEmpty()) {
                 item { Text("Upcoming", style = MaterialTheme.typography.titleLarge) }
-                items(upcoming, key = { it.id }) { item ->
+                items(upcoming, key = { "upcoming_${it.id}" }) { item ->
                     UpcomingCard(item = item, fmt = fmt, dateFmt = dateFmt, onConfirmInactive = onConfirmInactive)
                 }
             }
@@ -97,7 +97,7 @@ fun PlannedScreen(
             // Failed payments
             if (failed.isNotEmpty()) {
                 item { Text("Failed payments", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.error) }
-                items(failed, key = { it.id }) { event ->
+                items(failed, key = { "failed_${it.id}" }) { event ->
                     FailedCard(event = event, fmt = fmt, dateFmt = dateFmt)
                 }
             }

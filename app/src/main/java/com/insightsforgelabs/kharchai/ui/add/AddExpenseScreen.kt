@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
 import com.insightsforgelabs.kharchai.data.model.AccountEntity
+import com.insightsforgelabs.kharchai.domain.MoneyAmount
 
 private val DEFAULT_CATEGORIES = listOf(
     "Food", "Travel", "Shopping", "Bills", "Entertainment",
@@ -64,7 +67,7 @@ fun AddExpenseScreen(
     var selectedAccountId by remember { mutableStateOf<Long?>(accounts.firstOrNull()?.id) }
     var accountDropdownExpanded by remember { mutableStateOf(false) }
 
-    val amountPaise = amountText.toDoubleOrNull()?.let { (it * 100).toLong() } ?: 0L
+    val amountPaise = MoneyAmount.parseRupeesToPaise(amountText) ?: 0L
     val canSave = amountPaise > 0 && !selectedCategory.isNullOrBlank()
 
     Scaffold(
@@ -80,16 +83,11 @@ fun AddExpenseScreen(
         }
     ) { innerPadding ->
         Column(
-            modifier = modifier.fillMaxSize().padding(innerPadding).padding(16.dp)
+            modifier = modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState()).padding(16.dp)
         ) {
             OutlinedTextField(
                 value = amountText,
-                onValueChange = { input ->
-                    val filtered = input.filter { it.isDigit() || it == '.' }
-                    val parts = filtered.split(".")
-                    val sanitized = if (parts.size > 2) parts[0] + "." + parts[1] else filtered
-                    amountText = sanitized
-                },
+                onValueChange = { input -> amountText = MoneyAmount.sanitizeRupeesInput(input) },
                 label = { Text(strings.amountLabel) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

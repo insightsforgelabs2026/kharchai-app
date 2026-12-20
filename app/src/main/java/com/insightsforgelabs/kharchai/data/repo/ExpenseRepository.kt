@@ -21,6 +21,8 @@ import com.insightsforgelabs.kharchai.domain.AccountClassifier
 import com.insightsforgelabs.kharchai.domain.FailedPayTracker
 import com.insightsforgelabs.kharchai.domain.LogReporter
 import com.insightsforgelabs.kharchai.domain.MerchantNormalizer
+import com.insightsforgelabs.kharchai.domain.MoneyAmount
+import com.insightsforgelabs.kharchai.domain.CsvCodec
 import com.insightsforgelabs.kharchai.domain.NetSpend
 import com.insightsforgelabs.kharchai.domain.RecurringDetector
 import com.insightsforgelabs.kharchai.domain.RuleMatcher
@@ -39,7 +41,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,6 +71,10 @@ class ExpenseRepository(
         expenseDao.confirmDraft(id)
     }
 
+    suspend fun confirmDraftWithCategory(id: Long, category: String) {
+        expenseDao.confirmDraftWithCategory(id, category)
+    }
+
     suspend fun deleteExpense(expense: ExpenseEntity) {
         expenseDao.delete(expense)
     }
@@ -92,9 +98,10 @@ class ExpenseRepository(
     suspend fun getFailedCount(accountId: Long): Int = failedPaymentEventDao.countOpenByAccount(accountId)
     suspend fun getLatestBalance(accountId: Long) = balanceSnapshotDao.getLatest(accountId)
     suspend fun setUpcomingState(id: Long, state: String) = upcomingPaymentDao.setState(id, state)
+    suspend fun keepUpcomingActive(id: Long) = upcomingPaymentDao.keepActive(id)
 
     suspend fun resolveOrCreateAccount(hint: String, bank: String): Long? {
-        val existing = accountDao.getByHint(hint)
+        val existing = accountDao.getByHint(hint, bank)
         return if (existing != null) {
             accountDao.touch(existing.id)
             existing.id
@@ -138,26 +145,26 @@ class ExpenseRepository(
         val expenses = expenseDao.observeByProfile(profileId).first()
         val file = File(context.getExternalFilesDir(null), "kharchai_export_${profileId}_${System.currentTimeMillis()}.csv")
         file.bufferedWriter().use { writer ->
-            writer.write("ID,Amount (Rs),Category,Note,Source,Date,TxnType,PaymentMode,AccountId\n")
+            writer.write("ID,Amount (Rs),Category,Note,Source,Date,TxnType,PaymentMode,Direction,AccountId\n")
             expenses.forEach { e ->
-                val amount = e.amountPaise / 100.0
+                val amount = MoneyAmount.formatPaise(e.amountPaise)
                 val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(e.occurredAt))
-                writer.write("${e.id},$amount,${e.category},${e.note},${e.source},$date,${e.txnType},${e.paymentMode},${e.accountId ?: ""}\n")
+                val fields = listOf(e.id, amount, e.category, e.note, e.source, date, e.txnType, e.paymentMode, e.direction, e.accountId ?: "")
+                writer.write(fields.joinToString(",") { CsvCodec.escape(it) } + "\n")
             }
         }
         file
     }
 
-    fun observeSummary(profileId: Long): Flow<Summary> = flow {
-        val expenses = expenseDao.observeByProfile(profileId).first()
-        emit(computeSummary(expenses))
-    }.flowOn(Dispatchers.Default)
+    fun observeSummary(profileId: Long): Flow<Summary> =
+        expenseDao.observeByProfile(profileId)
+            .map { expenses -> computeSummary(expenses) }
+            .flowOn(Dispatchers.Default)
 
-    fun observeSummaryForAccount(accountId: Long): Flow<Summary> = flow {
-        val all = expenseDao.observeByProfile(1L).first()
-        val filtered = all.filter { it.accountId == accountId }
-        emit(computeSummary(filtered))
-    }.flowOn(Dispatchers.Default)
+    fun observeSummaryForAccount(accountId: Long): Flow<Summary> =
+        expenseDao.observeByProfile(1L)
+            .map { all -> computeSummary(all.filter { it.accountId == accountId }) }
+            .flowOn(Dispatchers.Default)
 
     private fun computeSummary(allExpenses: List<ExpenseEntity>): Summary {
         val now = Calendar.getInstance()
@@ -181,7 +188,8 @@ class ExpenseRepository(
 
         val incomeThisMonthPaise = incomeThisMonth.sumOf { it.amountPaise }
         val refundThisMonthPaise = refundsThisMonth.sumOf { it.amountPaise }
-        val transferThisMonthPaise = transfersThisMonth.sumOf { it.amountPaise }
+        val transferThisMonthPaise = transfersThisMonth.filter { it.direction != "CREDIT" }.sumOf { it.amountPaise }
+        val transferInThisMonthPaise = transfersThisMonth.filter { it.direction == "CREDIT" }.sumOf { it.amountPaise }
 
         val spendForAnalysis = NetSpend.filterForSpend(allExpenses)
         val subscriptions = detectRecurring(spendForAnalysis)
@@ -199,7 +207,9 @@ class ExpenseRepository(
             incomeThisMonthPaise = incomeThisMonthPaise,
             refundThisMonthPaise = refundThisMonthPaise,
             transferThisMonthPaise = transferThisMonthPaise,
-            runwayThisMonthPaise = NetSpend.computeRunway(thisMonthAll)
+            runwayThisMonthPaise = NetSpend.computeRunway(thisMonthAll),
+            grossSpendThisMonthPaise = thisMonthSpend.sumOf { it.amountPaise },
+            transferInThisMonthPaise = transferInThisMonthPaise
         )
     }
 
@@ -266,7 +276,7 @@ class ExpenseRepository(
                 if (category == "Uncategorized" || category == "Income") category = bizCat
             }
 
-            var txnType = txn.txnType
+            var txnType = if (txn.creditCategory == CreditCategory.TRANSFER_IN) TxnType.TRANSFER else txn.txnType
             if (category == "Uncategorized" && txn.personTransfer && txn.direction == com.insightsforgelabs.kharchai.ingest.parser.Direction.DEBIT) {
                 category = "Transfer"
                 txnType = TxnType.TRANSFER
@@ -277,12 +287,13 @@ class ExpenseRepository(
                 category = category,
                 note = note,
                 source = txn.source,
-                occurredAt = System.currentTimeMillis(),
+                occurredAt = txn.occurredAt ?: System.currentTimeMillis(),
                 profileId = 1,
                 isDraft = true,
                 smsHash = txn.smsHash,
                 txnType = txnType.name,
                 paymentMode = txn.paymentMode.name,
+                direction = txn.direction.name,
                 accountId = accountId
             )
             expenseDao.insert(draft)
@@ -295,7 +306,7 @@ class ExpenseRepository(
     }
 
     private suspend fun resolveAccount(hint: String, bank: String): Long? {
-        val existing = accountDao.getByHint(hint)
+        val existing = accountDao.getByHint(hint, bank)
         return if (existing != null) {
             existing.id
         } else {
@@ -379,21 +390,23 @@ class ExpenseRepository(
     }
 
     suspend fun runRecurringDetection() = withContext(Dispatchers.IO) {
-        val expenses = expenseDao.exportAll()
-        val accounts = accountDao.getAll()
+        val expenses = expenseDao.exportAll().filter { !it.isDraft }
         val groups = RecurringDetector.detect(expenses)
-        for (g in groups) {
-            // Find likely account
-            val accountId = accounts.firstOrNull()?.id
-            val upcoming = RecurringDetector.toUpcomingEntities(listOf(g), accountId)
-            for (u in upcoming) {
-                // Don't duplicate existing
-                val existing = upcomingPaymentDao.getActive().find {
-                    it.merchant.equals(u.merchant, ignoreCase = true) && it.amountPaise == u.amountPaise
-                }
-                if (existing == null) upcomingPaymentDao.insert(u)
+        for (u in RecurringDetector.toUpcomingEntities(groups)) {
+            val existing = upcomingPaymentDao.getActive().find {
+                it.merchant.equals(u.merchant, ignoreCase = true) &&
+                    it.amountPaise == u.amountPaise && it.accountId == u.accountId
             }
+            if (existing == null) upcomingPaymentDao.insert(u)
         }
+    }
+
+    suspend fun runReconciliation() = withContext(Dispatchers.IO) {
+        runRecurringDetection()
+        runSalaryProfiling()
+        runAccountClassification()
+        sweepUpcomingLifecycle()
+        sweepFailedPayments()
     }
 
     suspend fun runSalaryProfiling() = withContext(Dispatchers.IO) {
@@ -532,7 +545,7 @@ class ExpenseRepository(
             .put("upcoming_count", upcoming.size)
             .put("failed_count", failed.size)
             .put("top_categories_rupees", org.json.JSONObject(
-                summary.byCategory.entries.take(8).associate { it.key to (it.value / 100.0) }))
+                summary.byCategory.entries.sortedByDescending { it.value }.take(8).associate { it.key to (it.value / 100.0) }))
             .put("suggestions", org.json.JSONArray(
                 summary.suggestions.take(3).map { it.title }))
     }
@@ -547,7 +560,7 @@ class ExpenseRepository(
             .format(paise / 100.0) }
         val points = mutableListOf<String>()
 
-        summary.byCategory.entries.take(2).forEach { (cat, amt) ->
+        summary.byCategory.entries.sortedByDescending { it.value }.take(2).forEach { (cat, amt) ->
             points.add("Your biggest spend is $cat at ${fmt(amt)} this month.")
         }
         summary.suggestions.take(2).forEach { s ->
@@ -615,24 +628,25 @@ class ExpenseRepository(
     // ---------- Helper methods (copied from original) ----------
 
     private fun detectRecurring(expenses: List<ExpenseEntity>): List<RecurringItem> {
-        val grouped = expenses.groupBy { it.category to it.amountPaise }
-        return grouped.filter { (_, list) ->
-            if (list.size < 2) return@filter false
+        val grouped = expenses.groupBy {
+            MerchantNormalizer.normalize(it.note.substringBefore(" · ")).lowercase() to it.accountId
+        }
+        return grouped.mapNotNull { (_, list) ->
+            if (list.size < 2) return@mapNotNull null
+            val baseAmount = list.first().amountPaise
+            if (list.any { kotlin.math.abs(it.amountPaise - baseAmount) > baseAmount * 0.05 }) return@mapNotNull null
             val months = list.map {
                 val cal = Calendar.getInstance().apply { timeInMillis = it.occurredAt }
                 cal.get(Calendar.YEAR) * 12 + cal.get(Calendar.MONTH)
             }.distinct()
-            months.size >= 2
-        }.map { (key, list) ->
-            val monthsSeen = list.map {
-                val cal = Calendar.getInstance().apply { timeInMillis = it.occurredAt }
-                cal.get(Calendar.YEAR) * 12 + cal.get(Calendar.MONTH)
-            }.distinct().size
+            if (months.size < 2) return@mapNotNull null
+            val first = list.first()
             RecurringItem(
-                category = key.first,
-                amountPaise = key.second,
-                frequencyMonths = monthsSeen,
-                lastOccurrence = list.maxOf { it.occurredAt }
+                category = first.category,
+                amountPaise = list.map { it.amountPaise }.average().toLong(),
+                frequencyMonths = months.size,
+                lastOccurrence = list.maxOf { it.occurredAt },
+                merchant = MerchantNormalizer.normalize(first.note.substringBefore(" · "))
             )
         }
     }
@@ -666,7 +680,7 @@ class ExpenseRepository(
     }
 
     private fun computeForecast(expenses: List<ExpenseEntity>, currentMonth: Int, currentYear: Int): Long {
-        val last3Months = (0..2).map { offset ->
+        val last3Months = (1..3).map { offset ->
             val m = (currentMonth - offset + 12) % 12
             val y = currentYear - if (currentMonth - offset < 0) 1 else 0
             expenses.filter {
@@ -674,11 +688,7 @@ class ExpenseRepository(
                 cal.get(Calendar.MONTH) == m && cal.get(Calendar.YEAR) == y
             }.sumOf { it.amountPaise }
         }
-        return if (last3Months.all { it > 0 }) {
-            last3Months.average().toLong()
-        } else {
-            last3Months.firstOrNull { it > 0 } ?: 0L
-        }
+        return if (last3Months.any { it > 0 }) last3Months.average().toLong() else 0L
     }
 
     private fun computeSuggestions(expenses: List<ExpenseEntity>, currentMonth: Int, currentYear: Int, totalThisMonthPaise: Long): List<Suggestion> {
@@ -822,14 +832,17 @@ data class Summary(
     val incomeThisMonthPaise: Long = 0,
     val refundThisMonthPaise: Long = 0,
     val transferThisMonthPaise: Long = 0,
-    val runwayThisMonthPaise: Long = 0
+    val runwayThisMonthPaise: Long = 0,
+    val grossSpendThisMonthPaise: Long = 0,
+    val transferInThisMonthPaise: Long = 0
 )
 
 data class RecurringItem(
     val category: String,
     val amountPaise: Long,
     val frequencyMonths: Int,
-    val lastOccurrence: Long
+    val lastOccurrence: Long,
+    val merchant: String = ""
 )
 
 data class Suggestion(

@@ -2,6 +2,7 @@ package com.insightsforgelabs.kharchai.domain
 
 import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetSpendTest {
@@ -64,8 +65,8 @@ class NetSpendTest {
             expense(400, "REFUND")
         )
         val filtered = NetSpend.filterForSpend(expenses)
-        assertEquals(2, filtered.size)
-        assertEquals(listOf(100L, 400L), filtered.map { it.amountPaise })
+        assertEquals(1, filtered.size)
+        assertEquals(listOf(100L), filtered.map { it.amountPaise })
     }
 
     @Test
@@ -85,6 +86,24 @@ class NetSpendTest {
             expense(10000, "EXPENSE", "Food")
         )
         assertEquals(10000L, NetSpend.computeNetSpend(expenses))
+    }
+
+    @Test
+    fun `drafts are excluded from every financial aggregate`() {
+        val confirmed = expense(50000, "EXPENSE")
+        val draft = expense(90000, "EXPENSE").copy(isDraft = true)
+        val rows = listOf(confirmed, draft)
+        assertEquals(50000L, NetSpend.computeNetSpend(rows))
+        assertEquals(50000L, NetSpend.filterForSpend(rows).sumOf { it.amountPaise })
+        assertEquals(-50000L, NetSpend.computeRunway(rows))
+    }
+
+    @Test
+    fun `transfer credits are inflows without becoming income`() {
+        val transferIn = expense(25000, "TRANSFER", "Transfer").copy(direction = "CREDIT")
+        assertEquals(0L, NetSpend.computeNetSpend(listOf(transferIn)))
+        assertEquals(25000L, NetSpend.computeRunway(listOf(transferIn)))
+        assertTrue(NetSpend.incomeOnly(listOf(transferIn)).isEmpty())
     }
 
     @Test

@@ -120,7 +120,7 @@ class SmsHistorySync(
                         TxnType.TRANSFER -> "Transfer"
                         else -> repository.categorize(note, parsed.merchant)
                     }
-                    var txnType = parsed.txnType
+                    var txnType = if (parsed.creditCategory == com.insightsforgelabs.kharchai.ingest.parser.CreditCategory.TRANSFER_IN) TxnType.TRANSFER else parsed.txnType
                     // Person/contact transfer with no merchant rule match → own "Transfer" category
                     if (category == "Uncategorized" && parsed.personTransfer &&
                         parsed.direction == com.insightsforgelabs.kharchai.ingest.parser.Direction.DEBIT) {
@@ -152,6 +152,7 @@ class SmsHistorySync(
                             smsHash = hash,
                             txnType = txnType.name,
                             paymentMode = parsed.paymentMode.name,
+                            direction = parsed.direction.name,
                             accountId = accountId
                         )
                     )

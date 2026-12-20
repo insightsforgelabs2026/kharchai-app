@@ -5,12 +5,14 @@ import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -20,7 +22,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -32,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.insightsforgelabs.kharchai.BuildConfig
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
@@ -49,16 +55,20 @@ fun SettingsScreen(
     onLanguageChange: (code: String) -> Unit,
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
-    onBackupEncrypted: () -> Unit,
-    onRestoreBackup: () -> Unit,
+    onBackupEncrypted: (String) -> Unit,
+    onRestoreBackup: (String) -> Unit,
     onCheckUpdates: () -> Unit,
     onRecategorize: () -> Unit,
     onSyncSmsHistory: () -> Unit,
     onImportStatement: () -> Unit,
+    onlineEnabled: Boolean,
+    onOnlineEnabledChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showBackupPassphrase by remember { mutableStateOf(false) }
+    var showRestorePassphrase by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
     Scaffold(
@@ -157,7 +167,7 @@ fun SettingsScreen(
             item {
                 SettingsCard(title = strings.backupEncrypted) {
                     OutlinedButton(
-                        onClick = onBackupEncrypted,
+                        onClick = { showBackupPassphrase = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(strings.backupEncrypted)
@@ -167,7 +177,7 @@ fun SettingsScreen(
             item {
                 SettingsCard(title = strings.restoreBackup) {
                     OutlinedButton(
-                        onClick = onRestoreBackup,
+                        onClick = { showRestorePassphrase = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(strings.restoreBackup)
@@ -203,6 +213,26 @@ fun SettingsScreen(
                     }
                 }
             }
+            if (BuildConfig.SMS_INGEST_ENABLED) {
+                item {
+                    SettingsCard(title = "Online features") {
+                        Text(
+                            text = "Allow Kimi AI, telemetry, rule downloads, and automatic update checks. Your question, anonymized totals, and a device identifier may be sent when these features are used. Off by default.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(if (onlineEnabled) "Online features enabled" else "Offline only")
+                            Switch(checked = onlineEnabled, onCheckedChange = onOnlineEnabledChange)
+                        }
+                    }
+                }
+            }
             item {
                 SettingsCard(title = strings.privacyInfo) {
                     Text(
@@ -231,6 +261,27 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showBackupPassphrase) {
+        PassphraseDialog(
+            title = "Create portable backup",
+            onDismiss = { showBackupPassphrase = false },
+            onConfirm = { passphrase ->
+                onBackupEncrypted(passphrase)
+                showBackupPassphrase = false
+            }
+        )
+    }
+    if (showRestorePassphrase) {
+        PassphraseDialog(
+            title = "Restore portable backup",
+            onDismiss = { showRestorePassphrase = false },
+            onConfirm = { passphrase ->
+                onRestoreBackup(passphrase)
+                showRestorePassphrase = false
+            }
+        )
     }
 
     if (showLanguageDialog) {
@@ -271,6 +322,35 @@ private fun SettingsCard(title: String, content: @Composable () -> Unit) {
             content()
         }
     }
+}
+
+@Composable
+private fun PassphraseDialog(title: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var passphrase by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                Text("Use at least 8 characters. You will need this exact passphrase on any device where you restore the backup.")
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    label = { Text("Backup passphrase") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = passphrase.length >= 8, onClick = { onConfirm(passphrase) }) {
+                Text("Continue")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

@@ -121,7 +121,7 @@ private fun RecurringCard(item: RecurringItem) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column {
-                Text(text = item.category, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Text(text = item.merchant.ifBlank { item.category }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                 Text(text = "~${formatter.format(item.amountPaise / 100.0)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(text = "${item.frequencyMonths}mo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -152,7 +152,7 @@ private fun MonthComparisonCard(summary: Summary) {
     val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
     Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(text = "Month comparison", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Text(text = "This month", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
             Spacer(modifier = Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
@@ -181,11 +181,11 @@ private fun CashFlowCard(summary: Summary) {
             Spacer(modifier = Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Inflows", style = MaterialTheme.typography.bodySmall)
-                Text(formatter.format((summary.incomeThisMonthPaise + summary.refundThisMonthPaise) / 100.0), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                Text(formatter.format((summary.incomeThisMonthPaise + summary.refundThisMonthPaise + summary.transferInThisMonthPaise) / 100.0), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Outflows", style = MaterialTheme.typography.bodySmall)
-                Text(formatter.format((summary.totalThisMonthPaise + summary.transferThisMonthPaise) / 100.0), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                Text(formatter.format((summary.grossSpendThisMonthPaise + summary.transferThisMonthPaise) / 100.0), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
             Spacer(modifier = Modifier.height(4.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

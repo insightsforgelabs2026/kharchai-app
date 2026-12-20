@@ -127,6 +127,23 @@ class BankParserTest {
     }
 
     @Test
+    fun `partial EMI remains a normal expense`() {
+        val txn = BankParser.parse("AD-SBI", "SBI Loan EMI 2 of 36 debited Rs.12000.")
+        assertNotNull(txn)
+        assertEquals(SignalType.NONE, txn!!.signalType)
+        assertEquals(TxnType.EXPENSE, txn.txnType)
+    }
+
+    @Test
+    fun `upcoming SMS extracts its stated due date`() {
+        val txn = BankParser.parse("VM-FEDBNK", "Rs.499 will be debited from A/c XX1234 for Netflix on 25 Dec. Auto-debit scheduled")
+        assertNotNull(txn)
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = txn!!.expectedDate!! }
+        assertEquals(25, cal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(java.util.Calendar.DECEMBER, cal.get(java.util.Calendar.MONTH))
+    }
+
+    @Test
     fun `EMI 36 of 36 routes to lifecycle complete`() {
         val txn = BankParser.parse("AD-SBI", "SBI Loan EMI 36 of 36 debited Rs.12000. Loan closed.")
         assertNotNull(txn)

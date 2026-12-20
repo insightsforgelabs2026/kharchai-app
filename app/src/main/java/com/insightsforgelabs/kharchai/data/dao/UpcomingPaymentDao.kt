@@ -16,6 +16,14 @@ interface UpcomingPaymentDao {
     @Update
     suspend fun update(item: UpcomingPaymentEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<UpcomingPaymentEntity>)
+
+    @Query("SELECT * FROM upcoming_payments")
+    suspend fun getAll(): List<UpcomingPaymentEntity>
+
+    @Query("DELETE FROM upcoming_payments")
+    suspend fun deleteAll()
     @Query("SELECT * FROM upcoming_payments WHERE state IN ('ACTIVE','INACTIVE') ORDER BY expectedDate ASC")
     fun observeActive(): Flow<List<UpcomingPaymentEntity>>
 
@@ -40,6 +48,6 @@ interface UpcomingPaymentDao {
     @Query("UPDATE upcoming_payments SET state = :state WHERE id = :id")
     suspend fun setState(id: Long, state: String)
 
-    @Query("UPDATE upcoming_payments SET missedCycles = missedCycles + 1 WHERE id = :id")
-    suspend fun incrementMissed(id: Long)
+    @Query("UPDATE upcoming_payments SET state = 'ACTIVE', missedCycles = 0 WHERE id = :id")
+    suspend fun keepActive(id: Long)
 }

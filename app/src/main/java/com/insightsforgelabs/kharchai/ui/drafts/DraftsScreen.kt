@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
 import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
+import com.insightsforgelabs.kharchai.domain.MoneyAmount
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,10 +56,12 @@ fun DraftsScreen(
     onConfirm: (id: Long) -> Unit,
     onEdit: (expense: ExpenseEntity) -> Unit,
     onDiscard: (id: Long) -> Unit,
+    onConfirmWithCategory: (expenseId: Long, category: String) -> Unit,
     onApplyRule: (expenseId: Long, newCategory: String, keyword: String, applyRetro: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var filter by remember { mutableStateOf<DraftFilter>(DraftFilter.ALL) }
+    var editingDraft by remember { mutableStateOf<ExpenseEntity?>(null) }
     val filteredDrafts = remember(drafts, filter) {
         when (filter) {
             DraftFilter.NEEDS_REVIEW -> drafts.filter { it.category == "Uncategorized" }
@@ -127,8 +130,9 @@ fun DraftsScreen(
                             strings = strings,
                             draft = draft,
                             onConfirm = { onConfirm(draft.id) },
-                            onEdit = { onEdit(draft) },
+                            onEdit = { editingDraft = draft },
                             onDiscard = { onDiscard(draft.id) },
+                            onFixOnly = { category -> onConfirmWithCategory(draft.id, category) },
                             onApplyRule = { category, keyword, applyRetro ->
                                 onApplyRule(draft.id, category, keyword, applyRetro)
                             }
@@ -138,9 +142,73 @@ fun DraftsScreen(
             }
         }
     }
+
+    editingDraft?.let { draft ->
+        DraftEditDialog(
+            draft = draft,
+            onDismiss = { editingDraft = null },
+            onSave = { edited ->
+                onEdit(edited)
+                editingDraft = null
+            }
+        )
+    }
 }
 
 private enum class DraftFilter { ALL, NEEDS_REVIEW }
+
+@Composable
+private fun DraftEditDialog(
+    draft: ExpenseEntity,
+    onDismiss: () -> Unit,
+    onSave: (ExpenseEntity) -> Unit
+) {
+    var amount by remember(draft.id) { mutableStateOf(MoneyAmount.formatPaise(draft.amountPaise)) }
+    var category by remember(draft.id) { mutableStateOf(draft.category) }
+    var note by remember(draft.id) { mutableStateOf(draft.note) }
+    val amountPaise = MoneyAmount.parseRupeesToPaise(amount)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit transaction") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = MoneyAmount.sanitizeRupeesInput(it) },
+                    label = { Text("Amount") },
+                    singleLine = true,
+                    isError = amountPaise == null
+                )
+                OutlinedTextField(
+                    value = category,
+                    onValueChange = { category = it },
+                    label = { Text("Category") },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Merchant / note") }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = amountPaise != null && amountPaise > 0 && category.isNotBlank(),
+                onClick = {
+                    onSave(draft.copy(
+                        amountPaise = amountPaise!!,
+                        category = category.trim(),
+                        note = note.trim(),
+                        isDraft = false
+                    ))
+                }
+            ) { Text("Save & confirm") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
 
 @Composable
 private fun DraftCard(
@@ -149,6 +217,7 @@ private fun DraftCard(
     onConfirm: () -> Unit,
     onEdit: () -> Unit,
     onDiscard: () -> Unit,
+    onFixOnly: (category: String) -> Unit,
     onApplyRule: (category: String, keyword: String, applyRetro: Boolean) -> Unit
 ) {
     val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
@@ -223,6 +292,10 @@ private fun DraftCard(
             strings = strings,
             draft = draft,
             onDismiss = { showRuleDialog = false },
+            onFixOnly = { category ->
+                onFixOnly(category)
+                showRuleDialog = false
+            },
             onApply = { category, keyword, applyRetro ->
                 onApplyRule(category, keyword, applyRetro)
                 showRuleDialog = false
@@ -237,6 +310,7 @@ private fun RuleCreationDialog(
     strings: AppStrings,
     draft: ExpenseEntity,
     onDismiss: () -> Unit,
+    onFixOnly: (category: String) -> Unit,
     onApply: (category: String, keyword: String, applyRetro: Boolean) -> Unit
 ) {
     val categories = listOf(
@@ -327,7 +401,7 @@ private fun RuleCreationDialog(
                     if (saveAsRule) {
                         onApply(selectedCategory, keyword, applyRetro)
                     } else {
-                        onDismiss()
+                        onFixOnly(selectedCategory)
                     }
                 }
             ) {

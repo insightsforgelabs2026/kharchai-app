@@ -127,6 +127,42 @@ class ZeroPermissionIngestTest {
     }
 
     @Test
+    fun `statement dates and refund types are preserved`() {
+        val csv = "Date,Narration,Debit,Credit\n04/10/2026,Refund credited INR 100,,100.00"
+        val result = ZeroPermissionIngest.importStatement(csv).single()
+        assertEquals(TxnType.REFUND, result.parsedTxn.txnType)
+        assertEquals(result.occurredAt, result.parsedTxn.occurredAt)
+        assertTrue(result.occurredAt > 0)
+    }
+
+    @Test
+    fun `statement columns override narration amount and direction`() {
+        val csv = "Date,Narration,Debit,Credit\n01/11/2026,Rs.500 debited to Swiggy,,750.00"
+        val result = ZeroPermissionIngest.importStatement(csv).single()
+        assertEquals(75000L, result.parsedTxn.amountPaise)
+        assertEquals(Direction.CREDIT, result.parsedTxn.direction)
+        assertEquals(TxnType.INCOME, result.parsedTxn.txnType)
+    }
+
+    @Test
+    fun `balance column is never imported as a transaction`() {
+        val csv = "Date,Narration,Debit,Credit,Balance\n01/11/2026,Salary credited INR 5000,,5000.00,9000.00"
+        val result = ZeroPermissionIngest.importStatement(csv).single()
+        assertEquals(500000L, result.parsedTxn.amountPaise)
+        assertEquals(Direction.CREDIT, result.parsedTxn.direction)
+        assertEquals(TxnType.INCOME, result.parsedTxn.txnType)
+    }
+
+    @Test
+    fun `multi-line paste creates independent dedupe hashes`() {
+        val rows = ZeroPermissionIngest.parseMultiLinePaste("Rs.250.00 debited to Swiggy\nRs.999.00 debited to Amazon")
+        assertEquals(2, rows.size)
+        assertTrue(rows[0].smsHash.isNotBlank())
+        assertTrue(rows[1].smsHash.isNotBlank())
+        assertTrue(rows[0].smsHash != rows[1].smsHash)
+    }
+
+    @Test
     fun `unsupported binary documents are rejected`() {
         assertTrue(!ZeroPermissionIngest.isSupportedStatementFile("statement.pdf", "application/pdf"))
         assertTrue(!ZeroPermissionIngest.isSupportedStatementFile("archive.zip", "application/octet-stream"))

@@ -12,6 +12,15 @@ interface BalanceSnapshotDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(snapshot: BalanceSnapshotEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(snapshots: List<BalanceSnapshotEntity>)
+
+    @Query("SELECT * FROM balance_snapshots")
+    suspend fun getAll(): List<BalanceSnapshotEntity>
+
+    @Query("DELETE FROM balance_snapshots")
+    suspend fun deleteAll()
+
     @Query("SELECT * FROM balance_snapshots WHERE accountId = :accountId ORDER BY ts DESC")
     fun observeByAccount(accountId: Long): Flow<List<BalanceSnapshotEntity>>
 

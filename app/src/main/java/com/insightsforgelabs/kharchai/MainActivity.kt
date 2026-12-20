@@ -50,6 +50,9 @@ import com.insightsforgelabs.kharchai.data.repo.Summary
 import com.insightsforgelabs.kharchai.domain.ActivationManager
 import com.insightsforgelabs.kharchai.domain.BackupManager
 import com.insightsforgelabs.kharchai.domain.LogReporter
+import com.insightsforgelabs.kharchai.domain.LanguageManager
+import com.insightsforgelabs.kharchai.domain.OnlineConsent
+import com.insightsforgelabs.kharchai.domain.PinManager
 import com.insightsforgelabs.kharchai.domain.ReconcileWorker
 import com.insightsforgelabs.kharchai.domain.SyncStateStore
 import com.insightsforgelabs.kharchai.domain.TaskRunner
@@ -70,6 +73,7 @@ import com.insightsforgelabs.kharchai.ui.insights.InsightsScreen
 import com.insightsforgelabs.kharchai.ui.nav.Screen
 import com.insightsforgelabs.kharchai.ui.onboarding.ActivationScreen
 import com.insightsforgelabs.kharchai.ui.onboarding.OnboardingScreen
+import com.insightsforgelabs.kharchai.ui.onboarding.PinLockScreen
 import com.insightsforgelabs.kharchai.ui.planned.PlannedScreen
 import com.insightsforgelabs.kharchai.ui.history.HistoryScreen
 import com.insightsforgelabs.kharchai.ui.settings.SettingsScreen
@@ -97,6 +101,10 @@ class MainActivity : ComponentActivity() {
     }
     private val activationManager by lazy { ActivationManager(applicationContext) }
     private val themeManager by lazy { ThemeManager(applicationContext) }
+    private val onlineConsent by lazy { OnlineConsent(applicationContext) }
+    private val languageManager by lazy { LanguageManager(applicationContext) }
+    private val onlineEnabledState = MutableStateFlow(false)
+    private val pinVerified = MutableStateFlow(false)
 
     private val _languageCode = MutableStateFlow("en")
     private val languageCode: StateFlow<String> = _languageCode
@@ -117,12 +125,10 @@ class MainActivity : ComponentActivity() {
     private val prefilledNote: StateFlow<String> = _prefilledNote
 
     private val _syncing = MutableStateFlow(false)
+    private var restorePassphrase: String? = null
     private val syncing: StateFlow<Boolean> = _syncing
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        if (BuildConfig.SMS_INGEST_ENABLED) {
-            LogReporter.install(applicationContext)
-        }
         handleUpdateIntent(intent)
         super.onCreate(savedInstanceState)
 
@@ -136,6 +142,9 @@ class MainActivity : ComponentActivity() {
             ReconcileWorker.enqueuePeriodic(applicationContext)
         } catch (_: Throwable) { }
 
+        lifecycleScope.launch {
+            languageManager.languageCode.collect { _languageCode.value = it }
+        }
         lifecycleScope.launch {
             try {
                 repository.observeSummary(DEFAULT_PROFILE_ID).collect { _summary.value = it }
@@ -158,29 +167,38 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (BuildConfig.SMS_INGEST_ENABLED) {
-            lifecycleScope.launch {
-                try {
-                    if (android.os.Build.VERSION.SDK_INT >= 33) {
-                        androidx.core.app.ActivityCompat.requestPermissions(
-                            this@MainActivity,
-                            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 42
-                        )
+        lifecycleScope.launch {
+            var updateChecked = false
+            onlineConsent.enabled.collect { enabled ->
+                onlineEnabledState.value = enabled
+                LogReporter.setEnabled(enabled)
+                if (enabled) {
+                    LogReporter.install(applicationContext)
+                    repository.syncServerRules(java.io.File(applicationContext.filesDir, "rules_version.txt"))
+                    if (!updateChecked) {
+                        updateChecked = true
+                        try {
+                            val latest = UpdateChecker().check()
+                            if (latest != null) {
+                                LogReporter.log("info", "update_available", "latest=${latest.versionName}")
+                                UpdateNotifier.notifyIfNewer(applicationContext, latest, BuildConfig.VERSION_NAME)
+                            }
+                        } catch (_: Exception) { }
                     }
-                    val updateChecker = UpdateChecker()
-                    val latest = updateChecker.check()
-                    if (latest != null) {
-                        LogReporter.log("info", "update_available", "latest=${latest.versionName}")
-                        UpdateNotifier.notifyIfNewer(applicationContext, latest, BuildConfig.VERSION_NAME)
-                    }
-                } catch (_: Exception) { }
+                }
             }
+        }
+        if (BuildConfig.SMS_INGEST_ENABLED && android.os.Build.VERSION.SDK_INT >= 33) {
+            androidx.core.app.ActivityCompat.requestPermissions(
+                this@MainActivity,
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 42
+            )
         }
 
         lifecycleScope.launch {
             try {
                 repository.seedCategoryRulesIfNeeded()
-                if (BuildConfig.SMS_INGEST_ENABLED) {
+                if (BuildConfig.SMS_INGEST_ENABLED && onlineEnabledState.value) {
                     val applied = repository.syncServerRules(
                         java.io.File(applicationContext.filesDir, "rules_version.txt"))
                     if (applied > 0) {
@@ -201,6 +219,10 @@ class MainActivity : ComponentActivity() {
             val strings = remember(lang) { appStringsForLanguageCode(lang) }
             val errorText by startupError.collectAsState()
             val themeMode by themeManager.themeMode.collectAsState(initial = ThemeManager.ThemeMode.SYSTEM)
+            val onlineEnabled by onlineConsent.enabled.collectAsState(initial = false)
+            val activated by activationManager.isActivated().collectAsState(initial = false)
+            val profile by db.profileDao().observeById(DEFAULT_PROFILE_ID).collectAsState(initial = null)
+            val isPinVerified by pinVerified.collectAsState()
             val darkTheme = when (themeMode) {
                 ThemeManager.ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeManager.ThemeMode.LIGHT -> false
@@ -254,8 +276,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             val success = BackupManager.restoreFrom(
-                                applicationContext, tempFile,
-                                db.expenseDao(), db.categoryRuleDao()
+                                applicationContext, tempFile, db, restorePassphrase.orEmpty()
                             )
                             Toast.makeText(this@MainActivity, if (success) "Backup restored" else "Restore failed", Toast.LENGTH_SHORT).show()
                             tempFile.delete()
@@ -274,6 +295,18 @@ class MainActivity : ComponentActivity() {
                     val err = errorText
                     if (err != null) {
                         StartupErrorScreen(errorText = err)
+                    } else if (activated && !profile?.pin.isNullOrBlank() && !isPinVerified) {
+                        PinLockScreen(onUnlock = { input ->
+                            val storedPin = profile?.pin.orEmpty()
+                            val valid = PinManager.verify(input, storedPin)
+                            if (valid) {
+                                if (!storedPin.startsWith("v1:")) {
+                                    db.profileDao().updatePin(DEFAULT_PROFILE_ID, PinManager.hash(input))
+                                }
+                                pinVerified.value = true
+                            }
+                            valid
+                        })
                     } else {
                         CompositionLocalProvider(LocalAppStrings provides strings) {
                             val syncSmsAction: () -> Unit = { requestSmsSync() }
@@ -284,7 +317,7 @@ class MainActivity : ComponentActivity() {
                                 summaryFlow = summary,
                                 draftsFlow = drafts,
                                 expensesFlow = expenses,
-                                onLanguageChange = { _languageCode.value = it },
+                                onLanguageChange = { code -> lifecycleScope.launch { languageManager.setLanguage(code) } },
                                 currentLanguageCode = lang,
                                 currentThemeMode = themeMode,
                                 onThemeChange = { mode ->
@@ -292,8 +325,11 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onShareCsv = { shareCsv() },
                                 onShareJson = { shareJson() },
-                                onBackupEncrypted = { backupEncrypted() },
-                                onRestoreBackup = { restoreLauncher.launch("*/*") },
+                                onBackupEncrypted = { passphrase -> backupEncrypted(passphrase) },
+                                onRestoreBackup = { passphrase ->
+                                    restorePassphrase = passphrase
+                                    restoreLauncher.launch("*/*")
+                                },
                                 onOpenUrl = { openUrl(it) },
                                 showToast = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
                                 // Use a broad picker filter; providers disagree on CSV MIME types.
@@ -312,13 +348,22 @@ class MainActivity : ComponentActivity() {
                                 },
                                 prefilledNote = prefilledNote,
                                 syncingFlow = syncing,
-                                onSyncSmsHistory = syncSmsAction
+                                onSyncSmsHistory = syncSmsAction,
+                                onlineEnabled = onlineEnabled,
+                                onOnlineEnabledChange = { enabled ->
+                                    lifecycleScope.launch { onlineConsent.setEnabled(enabled) }
+                                }
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        pinVerified.value = false
+        super.onStop()
     }
 
     override fun onResume() {
@@ -481,7 +526,7 @@ class MainActivity : ComponentActivity() {
 
     private fun shareJson() {
         lifecycleScope.launch {
-            val file = BackupManager.exportJson(applicationContext, db.expenseDao(), db.categoryRuleDao())
+            val file = BackupManager.exportJson(applicationContext, db)
             val uri = FileProvider.getUriForFile(this@MainActivity, "${applicationContext.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/json"
@@ -492,10 +537,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun backupEncrypted() {
+    private fun backupEncrypted(passphrase: String) {
         lifecycleScope.launch {
             try {
-                val file = BackupManager.exportEncrypted(applicationContext, db.expenseDao(), db.categoryRuleDao())
+                val file = BackupManager.exportEncrypted(applicationContext, db, passphrase)
                 val uri = FileProvider.getUriForFile(this@MainActivity, "${applicationContext.packageName}.fileprovider", file)
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "application/octet-stream"
@@ -532,15 +577,17 @@ fun KharchAINavHost(
     onThemeChange: (ThemeManager.ThemeMode) -> Unit,
     onShareCsv: () -> Unit,
     onShareJson: () -> Unit,
-    onBackupEncrypted: () -> Unit,
-    onRestoreBackup: () -> Unit,
+    onBackupEncrypted: (String) -> Unit,
+    onRestoreBackup: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
     showToast: (String) -> Unit,
     onImportStatement: () -> Unit,
     onHandleShareText: (String) -> Unit,
     prefilledNote: StateFlow<String>,
     syncingFlow: StateFlow<Boolean> = MutableStateFlow(false),
-    onSyncSmsHistory: () -> Unit = {}
+    onSyncSmsHistory: () -> Unit = {},
+    onlineEnabled: Boolean,
+    onOnlineEnabledChange: (Boolean) -> Unit
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
@@ -564,14 +611,14 @@ fun KharchAINavHost(
         } else ""
     }
 
-    LaunchedEffect(summary) {
+    LaunchedEffect(summary, onlineEnabled) {
         scope.launch {
             val now = java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault())
                 .format(java.util.Date())
             val local = repository.buildLocalBriefing()
             briefing = local
             briefingProcessedLabel = "Processed $now · offline rules"
-            if (BuildConfig.SMS_INGEST_ENABLED) {
+            if (BuildConfig.SMS_INGEST_ENABLED && onlineEnabled) {
                 try {
                     val ctx = repository.buildAiContextJson()
                     val remote = com.insightsforgelabs.kharchai.data.remote.ApiClient()
@@ -617,7 +664,7 @@ fun KharchAINavHost(
                             kotlinx.coroutines.withContext(Dispatchers.IO) {
                                 val dao = KharchaiDatabase.getInstance(navController.context.applicationContext).profileDao()
                                 if (dao.getById(MainActivity.DEFAULT_PROFILE_ID) == null) {
-                                    dao.insert(ProfileEntity(name = name.ifBlank { "Personal" }, pin = pin?.ifBlank { null }))
+                                    dao.insert(ProfileEntity(name = name.ifBlank { "Personal" }, pin = pin?.ifBlank { null }?.let { PinManager.hash(it) }))
                                 }
                             }
                             navController.navigate(Screen.Activation.route) {
@@ -679,7 +726,7 @@ fun KharchAINavHost(
                                 val parsedList = ZeroPermissionIngest.parseMultiLinePaste(text)
                                 if (parsedList.isNotEmpty()) {
                                     for (parsed in parsedList) {
-                                        repository.onParsedTxn(parsed.copy(source = "paste", smsHash = BankParser.messageHash(null, text)))
+                                        repository.onParsedTxn(parsed)
                                     }
                                     repository.recordSync(count = parsedList.size)
                                     showToast("Added ${parsedList.size} transactions from clipboard")
@@ -731,6 +778,7 @@ fun KharchAINavHost(
                 onBack = { navController.popBackStack() },
                 onConfirm = { id -> scope.launch { repository.confirmDraft(id) } },
                 onEdit = { expense -> scope.launch { repository.addExpense(expense.copy(isDraft = false)) } },
+                onConfirmWithCategory = { id, category -> scope.launch { repository.confirmDraftWithCategory(id, category) } },
                 onDiscard = { id ->
                     scope.launch {
                         val dao = KharchaiDatabase.getInstance(navController.context.applicationContext).expenseDao()
@@ -784,7 +832,9 @@ fun KharchAINavHost(
                 onBack = { navController.popBackStack() },
                 onConfirmInactive = { id, keep ->
                     scope.launch {
-                        if (!keep) {
+                        if (keep) {
+                            repository.keepUpcomingActive(id)
+                        } else {
                             repository.setUpcomingState(id, com.insightsforgelabs.kharchai.data.model.UpcomingState.CANCELLED.name)
                         }
                     }
@@ -795,17 +845,19 @@ fun KharchAINavHost(
             AiScreen(
                 strings = strings,
                 modelManager = com.insightsforgelabs.kharchai.data.ai.ModelManager(navController.context.applicationContext),
+                onlineEnabled = onlineEnabled,
+                modelDownloadAvailable = BuildConfig.SMS_INGEST_ENABLED,
                 onBack = { navController.popBackStack() },
                 onAsk = { q ->
-                    if (BuildConfig.SMS_INGEST_ENABLED) {
+                    if (BuildConfig.SMS_INGEST_ENABLED && onlineEnabled) {
                         val ctx = repository.buildAiContextJson()
                         val remote = com.insightsforgelabs.kharchai.data.remote.ApiClient()
                             .chat(LogReporter.deviceId(), BuildConfig.VERSION_NAME, q, ctx)
                         if (remote != null) {
-                            LogReporter.log("info", "ai_answer_remote", q.take(80))
+                            LogReporter.log("info", "ai_answer_remote", "answer_received")
                             remote
                         } else {
-                            LogReporter.log("warn", "ai_fallback_local", q.take(80))
+                            LogReporter.log("warn", "ai_fallback_local", "offline_or_unavailable")
                             repository.answerQuestion(q)
                         }
                     } else {
@@ -825,8 +877,8 @@ fun KharchAINavHost(
                 onLanguageChange = onLanguageChange,
                 onExportCsv = { onShareCsv() },
                 onExportJson = { onShareJson() },
-                onBackupEncrypted = { onBackupEncrypted() },
-                onRestoreBackup = { onRestoreBackup() },
+                onBackupEncrypted = { passphrase -> onBackupEncrypted(passphrase) },
+                onRestoreBackup = { passphrase -> onRestoreBackup(passphrase) },
                 onCheckUpdates = {
                     if (BuildConfig.SMS_INGEST_ENABLED) {
                         scope.launch {
@@ -855,7 +907,9 @@ fun KharchAINavHost(
                         showToast(String.format(strings.recategorizeDone, n))
                     }
                 },
-                onImportStatement = onImportStatement
+                onImportStatement = onImportStatement,
+                onlineEnabled = onlineEnabled,
+                onOnlineEnabledChange = onOnlineEnabledChange
             )
         }
     }

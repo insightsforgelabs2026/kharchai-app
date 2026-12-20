@@ -1,12 +1,18 @@
 package com.insightsforgelabs.kharchai.domain
 
 import android.content.Context
-import com.insightsforgelabs.kharchai.data.dao.CategoryRuleDao
-import com.insightsforgelabs.kharchai.data.dao.ExpenseDao
+import androidx.room.withTransaction
+import com.insightsforgelabs.kharchai.data.db.KharchaiDatabase
+import com.insightsforgelabs.kharchai.data.model.AccountEntity
+import com.insightsforgelabs.kharchai.data.model.BalanceSnapshotEntity
 import com.insightsforgelabs.kharchai.data.model.CategoryRuleEntity
 import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
+import com.insightsforgelabs.kharchai.data.model.FailedPaymentEventEntity
+import com.insightsforgelabs.kharchai.data.model.ProfileEntity
+import com.insightsforgelabs.kharchai.data.model.UpcomingPaymentEntity
 import com.insightsforgelabs.kharchai.data.security.KeyStoreManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -19,117 +25,92 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/**
- * Encrypted + plain JSON backup/restore for expenses and category rules.
- * Encrypted backups use AES/GCM with a key derived from the SQLCipher passphrase.
- */
 object BackupManager {
-
-    private const val AES_MODE = "AES/GCM/NoPadding"
-    private const val GCM_TAG_LENGTH = 128
-    private const val GCM_IV_LENGTH = 12
-
     private val json = Json { prettyPrint = true }
 
-    suspend fun exportJson(context: Context, expenseDao: ExpenseDao, categoryRuleDao: CategoryRuleDao): File =
-        withContext(Dispatchers.IO) {
-            val allExpenses = expenseDao.exportAll()
-            val allRules = categoryRuleDao.getAll()
-            val dto = BackupDto(
-                version = 1,
-                exportedAt = System.currentTimeMillis(),
-                expenses = allExpenses,
-                rules = allRules
-            )
-            val file = File(
-                context.getExternalFilesDir(null),
-                "kharchai_export_${timestamp()}.json"
-            )
-            file.writeText(json.encodeToString(dto))
-            LogReporter.log("info", "json_export", "file=${file.name} expenses=${allExpenses.size} rules=${allRules.size}")
-            file
-        }
-
-    suspend fun exportEncrypted(
-        context: Context,
-        expenseDao: ExpenseDao,
-        categoryRuleDao: CategoryRuleDao
-    ): File = withContext(Dispatchers.IO) {
-        val allExpenses = expenseDao.exportAll()
-        val allRules = categoryRuleDao.getAll()
-        val dto = BackupDto(
-            version = 1,
-            exportedAt = System.currentTimeMillis(),
-            expenses = allExpenses,
-            rules = allRules
-        )
-        val plaintext = json.encodeToString(dto).toByteArray(Charsets.UTF_8)
-        val encrypted = encrypt(context, plaintext)
-        val file = File(
-            context.getExternalFilesDir(null),
-            "kharchai_backup_${timestamp()}.enc"
-        )
-        file.writeBytes(encrypted)
-        LogReporter.log("info", "backup_export", "file=${file.name} expenses=${allExpenses.size} rules=${allRules.size}")
+    suspend fun exportJson(context: Context, db: KharchaiDatabase): File = withContext(Dispatchers.IO) {
+        val file = File(context.getExternalFilesDir(null), "kharchai_export_${timestamp()}.json")
+        file.writeText(json.encodeToString(loadBackup(db)))
         file
     }
 
-    suspend fun restoreFrom(
-        context: Context,
-        file: File,
-        expenseDao: ExpenseDao,
-        categoryRuleDao: CategoryRuleDao
-    ): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val decrypted = decrypt(context, file.readBytes())
-            val dto = json.decodeFromString<BackupDto>(decrypted.toString(Charsets.UTF_8))
-            expenseDao.deleteAll()
-            categoryRuleDao.deleteAll()
-            expenseDao.insertAll(dto.expenses)
-            categoryRuleDao.insertAll(dto.rules)
-            LogReporter.log("info", "backup_restore", "expenses=${dto.expenses.size} rules=${dto.rules.size}")
-            true
-        } catch (t: Throwable) {
-            LogReporter.log("error", "backup_restore_failed", "${t.javaClass.simpleName}: ${t.message}")
-            false
+    suspend fun exportEncrypted(context: Context, db: KharchaiDatabase, passphrase: String): File = withContext(Dispatchers.IO) {
+        require(passphrase.length >= 8)
+        val plaintext = json.encodeToString(loadBackup(db)).toByteArray(Charsets.UTF_8)
+        val file = File(context.getExternalFilesDir(null), "kharchai_backup_${timestamp()}.enc")
+        file.writeBytes(BackupCrypto.encrypt(plaintext, passphrase))
+        file
+    }
+
+    suspend fun restoreFrom(context: Context, file: File, db: KharchaiDatabase, passphrase: String): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                val encrypted = file.readBytes()
+                val plaintext = if (BackupCrypto.isPortableFormat(encrypted)) {
+                    BackupCrypto.decrypt(encrypted, passphrase)
+                } else {
+                    decryptLegacy(context, encrypted)
+                }
+                val backup = json.decodeFromString<BackupDto>(plaintext.toString(Charsets.UTF_8))
+                db.withTransaction {
+                    db.expenseDao().deleteAll()
+                    db.categoryRuleDao().deleteAll()
+                    db.accountDao().deleteAll()
+                    db.upcomingPaymentDao().deleteAll()
+                    db.failedPaymentEventDao().deleteAll()
+                    db.balanceSnapshotDao().deleteAll()
+                    db.profileDao().deleteAll()
+
+                    db.expenseDao().insertAll(backup.expenses)
+                    db.categoryRuleDao().insertAll(backup.rules)
+                    db.accountDao().insertAll(backup.accounts)
+                    db.upcomingPaymentDao().insertAll(backup.upcomingPayments)
+                    db.failedPaymentEventDao().insertAll(backup.failedPayments)
+                    db.balanceSnapshotDao().insertAll(backup.balanceSnapshots)
+                    db.profileDao().insertAll(backup.profiles)
+                }
+                true
+            } catch (t: Throwable) {
+                LogReporter.log("error", "backup_restore_failed", t.javaClass.simpleName)
+                false
+            }
         }
+
+    private suspend fun loadBackup(db: KharchaiDatabase): BackupDto = withContext(Dispatchers.IO) {
+        BackupDto(
+            exportedAt = System.currentTimeMillis(),
+            expenses = db.expenseDao().exportAll(),
+            rules = db.categoryRuleDao().getAll(),
+            accounts = db.accountDao().getAll(),
+            upcomingPayments = db.upcomingPaymentDao().getAll(),
+            failedPayments = db.failedPaymentEventDao().getAll(),
+            balanceSnapshots = db.balanceSnapshotDao().getAll(),
+            profiles = db.profileDao().observeAll().first()
+        )
     }
 
-    private fun encrypt(context: Context, plaintext: ByteArray): ByteArray {
-        val key = deriveKey(context)
-        val cipher = Cipher.getInstance(AES_MODE)
-        cipher.init(Cipher.ENCRYPT_MODE, key)
-        val iv = cipher.iv
-        val ciphertext = cipher.doFinal(plaintext)
-        return iv + ciphertext
-    }
-
-    private fun decrypt(context: Context, combined: ByteArray): ByteArray {
-        val key = deriveKey(context)
-        val iv = combined.copyOfRange(0, GCM_IV_LENGTH)
-        val ciphertext = combined.copyOfRange(GCM_IV_LENGTH, combined.size)
-        val cipher = Cipher.getInstance(AES_MODE)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_LENGTH, iv))
+    private fun decryptLegacy(context: Context, combined: ByteArray): ByteArray {
+        val passphrase = KeyStoreManager.getOrCreatePassphrase(context)
+        val keyBytes = java.security.MessageDigest.getInstance("SHA-256").digest(passphrase)
+        val iv = combined.copyOfRange(0, 12)
+        val ciphertext = combined.copyOfRange(12, combined.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
         return cipher.doFinal(ciphertext)
     }
 
-    private fun deriveKey(context: Context): SecretKeySpec {
-        val passphrase = KeyStoreManager.getOrCreatePassphrase(context)
-        // Derive a 256-bit AES key from the passphrase using SHA-256
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        val keyBytes = digest.digest(passphrase)
-        return SecretKeySpec(keyBytes, "AES")
-    }
-
-    private fun timestamp(): String {
-        return SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-    }
+    private fun timestamp(): String = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
 }
 
 @Serializable
 private data class BackupDto(
-    val version: Int,
+    val version: Int = 2,
     val exportedAt: Long,
     val expenses: List<ExpenseEntity>,
-    val rules: List<CategoryRuleEntity>
+    val rules: List<CategoryRuleEntity>,
+    val accounts: List<AccountEntity> = emptyList(),
+    val upcomingPayments: List<UpcomingPaymentEntity> = emptyList(),
+    val failedPayments: List<FailedPaymentEventEntity> = emptyList(),
+    val balanceSnapshots: List<BalanceSnapshotEntity> = emptyList(),
+    val profiles: List<ProfileEntity> = emptyList()
 )

@@ -42,6 +42,33 @@ class RecurringDetectorTest {
     }
 
     @Test
+    fun `detects amount tolerance and preserves account`() {
+        val accountId = 42L
+        val rows = listOf(-60L, -30L, 0L).mapIndexed { index, offset ->
+            expense(offset.toInt(), amount = if (index == 1) 205_00 else 199_00).copy(accountId = accountId)
+        }
+        val group = RecurringDetector.detect(rows).single()
+        assertEquals(accountId, group.accountId)
+        assertEquals(accountId, RecurringDetector.toUpcomingEntities(listOf(group)).single().accountId)
+    }
+
+    @Test
+    fun `different accounts remain separate`() {
+        val rows = listOf(1L, 2L).flatMap { accountId ->
+            listOf(-30, 0).map { offset -> expense(offset).copy(accountId = accountId) }
+        }
+        assertEquals(2, RecurringDetector.detect(rows).size)
+    }
+
+    @Test
+    fun `drafts and income are not upcoming outflows`() {
+        val rows = listOf(-30, 0).map { offset -> expense(offset).copy(isDraft = true) }
+        assertTrue(RecurringDetector.detect(rows).isEmpty())
+        val salary = listOf(-30, 0).map { offset -> expense(offset, category = "Income").copy(txnType = "INCOME") }
+        assertTrue(RecurringDetector.detect(salary).isEmpty())
+    }
+
+    @Test
     fun `converts to upcoming entities`() {
         val groups = listOf(
             RecurringDetector.RecurringGroup("Netflix", 199_00, "OUT", 30, 0, System.currentTimeMillis() + 30L * 86400000, 3)

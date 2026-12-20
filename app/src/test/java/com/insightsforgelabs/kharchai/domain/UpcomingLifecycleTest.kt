@@ -44,6 +44,15 @@ class UpcomingLifecycleTest {
     }
 
     @Test
+    fun `drafts and non-expense credits never clear upcoming debit`() {
+        val upcoming = UpcomingPaymentEntity(id = 1, amountPaise = 1000_00, expectedDate = 1000L, merchant = "Netflix")
+        val draft = ExpenseEntity(amountPaise = 1000_00, category = "Entertainment", note = "Netflix", source = "sms", occurredAt = 1000L, profileId = 1, isDraft = true)
+        val refund = draft.copy(isDraft = false, txnType = "REFUND")
+        assertNull(UpcomingLifecycle.tryAutoClear(upcoming, listOf(draft)))
+        assertNull(UpcomingLifecycle.tryAutoClear(upcoming, listOf(refund)))
+    }
+
+    @Test
     fun `inactive after 2 missed cycles`() {
         val upcoming = UpcomingPaymentEntity(
             id = 1,
@@ -53,10 +62,11 @@ class UpcomingLifecycleTest {
             state = UpcomingState.ACTIVE.name,
             missedCycles = 1
         )
-        val now = 1000L + 10 * 86400000
+        val now = 1000L + 40L * 86400000L
         val inactive = UpcomingLifecycle.checkInactive(upcoming, now)
         assertNotNull(inactive)
         assertEquals(UpcomingState.INACTIVE.name, inactive!!.state)
+        assertNull(UpcomingLifecycle.checkInactive(inactive, now))
     }
 
     @Test

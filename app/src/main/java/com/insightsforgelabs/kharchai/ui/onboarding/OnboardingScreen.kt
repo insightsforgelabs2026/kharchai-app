@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
+import com.insightsforgelabs.kharchai.domain.PinManager
 
 @Composable
 fun OnboardingScreen(
@@ -64,7 +65,7 @@ fun OnboardingScreen(
             Spacer(modifier = Modifier.height(16.dp))
             OutlinedTextField(
                 value = pin,
-                onValueChange = { if (it.length <= 6) pin = it },
+                onValueChange = { pin = it.filter { char -> char.isDigit() }.take(6) },
                 label = { Text(strings.pinHint) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -79,7 +80,7 @@ fun OnboardingScreen(
             Spacer(modifier = Modifier.height(24.dp))
             Button(
                 onClick = { onContinue(name.trim(), pin.takeIf { it.isNotBlank() }) },
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && (pin.isBlank() || PinManager.isValid(pin)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(strings.continueLabel)

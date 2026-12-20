@@ -30,7 +30,8 @@ data class ParsedTxn(
     val signalType: SignalType = SignalType.NONE,
     val expectedDate: Long? = null, // for upcoming signals
     val tenureCurrent: Int? = null, // for EMI signals
-    val tenureTotal: Int? = null
+    val tenureTotal: Int? = null,
+    val occurredAt: Long? = null
 )
 
 enum class Direction { DEBIT, CREDIT }
@@ -69,7 +70,6 @@ object BankParser {
     ).map { Pattern.compile(it) }
 
     private val lifecycleCompletePatterns = listOf(
-        "(?i)\\bemi\\s+(\\d+)\\s+of\\s+(\\d+)\\b",
         "(?i)\\bloan closed\\b",
         "(?i)\\bnoc\\b.*\\bissued\\b",
         "(?i)\\bloan\\b.*\\bfully repaid\\b",
@@ -158,7 +158,7 @@ object BankParser {
         Rule(debitPat("Canara Bank"), "Canara", Direction.DEBIT),
         Rule(debitPat("IDFC FIRST"), "IDFC FIRST", Direction.DEBIT),
         Rule(Pattern.compile("(?i)(?:debited|sent|paid).*?(?:Rs\\.?|INR|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?).*?(?:to|at|towards)\\s*(?:VPA\\s+)?([A-Za-z0-9\\s&.@/-]+)?.*?Federal Bank"), "Federal Bank", Direction.DEBIT),
-        Rule(Pattern.compile("(?i)Rs\\.?\\s*([0-9,]+(?:\\.[0-9]{1,2})?)\\s+debited.*?\\bto\\s+(?:VPA\\s+)?([A-Za-z0-9\\s&.@/-]+)"), "Federal Bank", Direction.DEBIT),
+        Rule(Pattern.compile("(?i)Rs\\.?\\s*([0-9,]+(?:\\.[0-9]{1,2})?)\\s+debited.*?\\bto\\s+(?:VPA\\s+)?([A-Za-z0-9\\s&.@/-]+)"), "Bank", Direction.DEBIT),
         Rule(Pattern.compile("(?i)\\bDebit\\s+(?:INR|Rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)\\b.*?([A-Za-z][A-Za-z0-9\\s&.@/-]{2,60})?"), "Bank", Direction.DEBIT),
         Rule(Pattern.compile("(?i)Google Pay.*?(?:sent|paid)\\s*([0-9,]+(?:\\.[0-9]{1,2})?).*?(?:to|at)\\s*([A-Za-z0-9\\s&.@-]+)?"), "GPay", Direction.DEBIT),
         Rule(Pattern.compile("(?i)PhonePe.*?(?:sent|paid)\\s*([0-9,]+(?:\\.[0-9]{1,2})?).*?(?:to|at)\\s*([A-Za-z0-9\\s&.@-]+)?"), "PhonePe", Direction.DEBIT),
@@ -202,7 +202,7 @@ object BankParser {
         return when {
             failedPatterns.any { it.matcher(text).find() } -> SignalType.FAILED
             lifecycleCancelPatterns.any { it.matcher(text).find() } -> SignalType.LIFECYCLE_CANCEL
-            lifecycleCompletePatterns.any { it.matcher(text).find() } -> SignalType.LIFECYCLE_COMPLETE
+            isFinalEmi(text) || lifecycleCompletePatterns.any { it.matcher(text).find() } -> SignalType.LIFECYCLE_COMPLETE
             upcomingPatterns.any { it.matcher(text).find() } -> SignalType.UPCOMING
             else -> SignalType.NONE
         }
@@ -226,6 +226,7 @@ object BankParser {
             bank = inferBank(sender, text),
             accountHint = accountHint,
             signalType = signal,
+            expectedDate = if (signal == SignalType.UPCOMING) extractExpectedDate(text) else null,
             balancePaise = balance,
             tenureCurrent = tenureCurrent,
             tenureTotal = tenureTotal
@@ -248,7 +249,7 @@ object BankParser {
                     amountPaise = amountPaise,
                     merchant = merchant,
                     direction = rule.direction,
-                    bank = rule.bank,
+                    bank = if (rule.bank == "Bank" && !sender.isNullOrBlank()) sender else rule.bank,
                     accountHint = extractAccountHint(text),
                     txnType = txnType,
                     personTransfer = detectPersonTransfer(text, rawMerchant),
@@ -344,6 +345,30 @@ object BankParser {
         } else {
             null to null
         }
+    }
+
+    private fun isFinalEmi(text: String): Boolean {
+        val (current, total) = extractTenure(text)
+        return current != null && total != null && current >= total
+    }
+
+    private fun extractExpectedDate(text: String): Long? {
+        val match = Pattern.compile(
+            "(?i)\\b(\\d{1,2})\\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\\s+(\\d{4}))?\\b"
+        ).matcher(text)
+        if (!match.find()) return null
+        val month = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+            .indexOf(match.group(2).lowercase().take(3))
+        val now = java.util.Calendar.getInstance()
+        val year = match.group(3)?.toIntOrNull() ?: now.get(java.util.Calendar.YEAR)
+        val target = java.util.Calendar.getInstance().apply {
+            clear()
+            set(year, month, match.group(1).toInt(), 9, 0, 0)
+        }
+        if (match.group(3) == null && target.timeInMillis < now.timeInMillis - 86400000L) {
+            target.add(java.util.Calendar.YEAR, 1)
+        }
+        return target.timeInMillis
     }
 
     private fun extractMerchantFromSignal(text: String): String? {

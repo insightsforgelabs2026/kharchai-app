@@ -21,10 +21,14 @@ object LogReporter {
 
     private var enabled = false
 
+    fun setEnabled(value: Boolean) {
+        enabled = BuildConfig.SMS_INGEST_ENABLED && value
+    }
+
     fun install(context: Context) {
         if (!BuildConfig.SMS_INGEST_ENABLED) return
-        enabled = true
         deviceId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+        enabled = true
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             log("error", "crash", "${throwable.javaClass.simpleName}: ${throwable.message}")

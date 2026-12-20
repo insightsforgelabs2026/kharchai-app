@@ -16,6 +16,14 @@ interface FailedPaymentEventDao {
     @Update
     suspend fun update(event: FailedPaymentEventEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(events: List<FailedPaymentEventEntity>)
+
+    @Query("SELECT * FROM failed_payment_events")
+    suspend fun getAll(): List<FailedPaymentEventEntity>
+
+    @Query("DELETE FROM failed_payment_events")
+    suspend fun deleteAll()
     @Query("SELECT * FROM failed_payment_events WHERE resolvedAt IS NULL ORDER BY ts DESC")
     fun observeOpen(): Flow<List<FailedPaymentEventEntity>>
 

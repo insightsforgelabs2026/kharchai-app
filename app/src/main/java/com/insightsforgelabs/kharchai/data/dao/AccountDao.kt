@@ -16,6 +16,11 @@ interface AccountDao {
     @Update
     suspend fun update(account: AccountEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(accounts: List<AccountEntity>)
+
+    @Query("DELETE FROM accounts")
+    suspend fun deleteAll()
     @Query("SELECT * FROM accounts ORDER BY lastActivityAt DESC")
     fun observeAll(): Flow<List<AccountEntity>>
 
@@ -25,8 +30,8 @@ interface AccountDao {
     @Query("SELECT * FROM accounts WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): AccountEntity?
 
-    @Query("SELECT * FROM accounts WHERE hint = :hint LIMIT 1")
-    suspend fun getByHint(hint: String): AccountEntity?
+    @Query("SELECT * FROM accounts WHERE hint = :hint AND bank = :bank LIMIT 1")
+    suspend fun getByHint(hint: String, bank: String): AccountEntity?
 
     @Query("SELECT * FROM accounts WHERE label = :label LIMIT 1")
     suspend fun getByLabel(label: String): AccountEntity?

@@ -14,6 +14,8 @@ object FailedPayTracker {
         expenses: List<ExpenseEntity>
     ): Boolean {
         val match = expenses.find { e ->
+            !e.isDraft && e.txnType == "EXPENSE" &&
+            (event.accountId == null || e.accountId == event.accountId) &&
             e.occurredAt >= event.ts &&
             e.amountPaise == event.amountPaise &&
             e.note.contains(event.merchant, ignoreCase = true)

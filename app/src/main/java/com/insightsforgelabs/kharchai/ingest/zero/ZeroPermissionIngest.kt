@@ -51,7 +51,10 @@ object ZeroPermissionIngest {
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .mapNotNull { line ->
-                BankParser.parse(sender = null, text = line)
+                BankParser.parse(sender = null, text = line)?.copy(
+                    smsHash = BankParser.messageHash(null, line),
+                    source = "paste"
+                )
             }
     }
 
@@ -81,14 +84,19 @@ object ZeroPermissionIngest {
         }
 
         val headerParts = if (hasHeader) splitCsvLine(lines.first()) else emptyList()
-        val debitIdx = headerParts.indexOfFirst { it.lowercase() == "debit" }
-        val creditIdx = headerParts.indexOfFirst { it.lowercase() == "credit" }
+        val debitIdx = headerParts.indexOfFirst {
+            it.lowercase().trim() in setOf("debit", "debit amount", "withdrawal", "withdrawal amt", "dr")
+        }
+        val creditIdx = headerParts.indexOfFirst {
+            it.lowercase().trim() in setOf("credit", "credit amount", "deposit", "deposit amt", "cr")
+        }
+        val hasColumnMapping = debitIdx >= 0 || creditIdx >= 0
 
         val dataLines = if (hasHeader) lines.drop(1) else lines
 
         val results = mutableListOf<CsvRowParseResult>()
         for (line in dataLines) {
-            val result = parseStatementLine(line, debitIdx, creditIdx)
+            val result = parseStatementLine(line, debitIdx, creditIdx, hasColumnMapping)
             if (result != null) results.add(result)
         }
 
@@ -101,7 +109,12 @@ object ZeroPermissionIngest {
         val occurredAt: Long
     )
 
-    private fun parseStatementLine(line: String, debitIdx: Int = -1, creditIdx: Int = -1): CsvRowParseResult? {
+    private fun parseStatementLine(
+        line: String,
+        debitIdx: Int = -1,
+        creditIdx: Int = -1,
+        hasColumnMapping: Boolean = false
+    ): CsvRowParseResult? {
         val parts = splitCsvLine(line)
         if (parts.size < 3) return null
 
@@ -123,19 +136,12 @@ object ZeroPermissionIngest {
                 part.matches(Regex("[0-9,]+(\\.[0-9]{1,2})?")) -> {
                     val amt = parseAmount(part)
                     if (amt != null && amt > 0) {
-                        if (debitIdx >= 0 && creditIdx >= 0) {
-                            // Header present: use column indices
+                        if (hasColumnMapping) {
                             when (index) {
                                 debitIdx -> debitAmount = amt
                                 creditIdx -> creditAmount = amt
-                                else -> {
-                                    // Fallback for unmapped numeric columns
-                                    if (debitAmount == null) debitAmount = amt
-                                    else if (creditAmount == null) creditAmount = amt
-                                }
                             }
                         } else {
-                            // No header: first numeric is debit, second is credit
                             if (debitAmount == null) debitAmount = amt
                             else if (creditAmount == null) creditAmount = amt
                         }
@@ -167,9 +173,16 @@ object ZeroPermissionIngest {
 
         val rowHash = BankParser.messageHash(null, line)
         val occurredAt = parseDateToMillis(dateStr)
+        val txnType = statementTxnType(narrationText, direction)
 
         return CsvRowParseResult(
-            parsedTxn = parsed.copy(smsHash = rowHash),
+            parsedTxn = parsed.copy(
+                amountPaise = amountPaise,
+                direction = direction,
+                txnType = txnType,
+                smsHash = rowHash,
+                occurredAt = occurredAt
+            ),
             rowHash = rowHash,
             occurredAt = occurredAt
         )
@@ -214,6 +227,20 @@ object ZeroPermissionIngest {
             rupees * 100 + paise
         } catch (_: NumberFormatException) {
             null
+        }
+    }
+
+    private fun statementTxnType(narration: String, direction: Direction): TxnType {
+        val lower = narration.lowercase()
+        val isRefund = listOf("refund", "reversed", "reversal", "cashback", "chargeback", "credited back")
+            .any { it in lower }
+        val isTransfer = listOf("self transfer", "own account", "to self", "from self")
+            .any { it in lower }
+        return when {
+            direction == Direction.CREDIT && isRefund -> TxnType.REFUND
+            isTransfer -> TxnType.TRANSFER
+            direction == Direction.CREDIT -> TxnType.INCOME
+            else -> TxnType.EXPENSE
         }
     }
 

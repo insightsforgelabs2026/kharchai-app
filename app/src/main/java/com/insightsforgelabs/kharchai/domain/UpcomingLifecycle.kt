@@ -23,6 +23,8 @@ object UpcomingLifecycle {
         val maxAmount = (upcoming.amountPaise * 1.05).toLong()
 
         val match = expenses.find { e ->
+            !e.isDraft && e.txnType == "EXPENSE" &&
+            (upcoming.accountId == null || e.accountId == upcoming.accountId) &&
             e.occurredAt in windowStart..windowEnd &&
             e.amountPaise in minAmount..maxAmount &&
             merchantFuzzyMatch(e.note, upcoming.merchant)
@@ -42,15 +44,14 @@ object UpcomingLifecycle {
 
     fun checkInactive(upcoming: UpcomingPaymentEntity, now: Long = System.currentTimeMillis()): UpcomingPaymentEntity? {
         if (upcoming.state != UpcomingState.ACTIVE.name) return null
-        if (now > upcoming.expectedDate + 7L * 24 * 60 * 60 * 1000) {
-            val newMissed = upcoming.missedCycles + 1
-            return if (newMissed >= 2) {
-                upcoming.copy(state = UpcomingState.INACTIVE.name, missedCycles = newMissed)
-            } else {
-                upcoming.copy(missedCycles = newMissed)
-            }
-        }
-        return null
+        val daysSinceDue = now - upcoming.expectedDate - 7L * 24 * 60 * 60 * 1000
+        if (daysSinceDue <= 0) return null
+        val missedCycles = 1 + daysSinceDue / (30L * 24 * 60 * 60 * 1000)
+        if (missedCycles == upcoming.missedCycles.toLong() && upcoming.state == UpcomingState.ACTIVE.name) return null
+        return upcoming.copy(
+            state = if (missedCycles >= 2) UpcomingState.INACTIVE.name else UpcomingState.ACTIVE.name,
+            missedCycles = missedCycles.toInt()
+        )
     }
 
     private fun merchantFuzzyMatch(note: String, merchant: String): Boolean {

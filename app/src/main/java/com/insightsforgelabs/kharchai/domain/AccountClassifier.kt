@@ -13,7 +13,7 @@ import com.insightsforgelabs.kharchai.data.model.ExpenseEntity
 object AccountClassifier {
 
     fun classify(expenses: List<ExpenseEntity>, account: AccountEntity): AccountType {
-        val accountExpenses = expenses.filter { it.accountId == account.id }
+        val accountExpenses = expenses.filter { !it.isDraft && it.accountId == account.id }
         if (accountExpenses.isEmpty()) return AccountType.UNKNOWN
 
         var businessSignals = 0

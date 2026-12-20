@@ -46,5 +46,8 @@ class ManifestHygieneTest {
         if ("android.permission.RECEIVE_SMS" !in manifest) {
             fail("fullSms/AndroidManifest.xml must declare RECEIVE_SMS")
         }
+        if ("android.permission.REQUEST_INSTALL_PACKAGES" !in manifest) {
+            fail("fullSms/AndroidManifest.xml must allow in-app APK updates")
+        }
     }
 }
