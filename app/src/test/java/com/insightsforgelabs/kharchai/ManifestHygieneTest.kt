@@ -50,4 +50,15 @@ class ManifestHygieneTest {
             fail("fullSms/AndroidManifest.xml must allow in-app APK updates")
         }
     }
+
+    @Test
+    fun `fullSms AndroidManifest receives download completion after process death`() {
+        val manifest = File("src/fullSms/AndroidManifest.xml").readText()
+        if (".domain.UpdateDownloadReceiver" !in manifest) {
+            fail("fullSms/AndroidManifest.xml must register UpdateDownloadReceiver")
+        }
+        if ("android.intent.action.DOWNLOAD_COMPLETE" !in manifest) {
+            fail("UpdateDownloadReceiver must handle DOWNLOAD_COMPLETE")
+        }
+    }
 }

@@ -1,4 +1,4 @@
-# KharchAI Android — SPEC v0.2.4-friends (single source of truth)
+# KharchAI Android — SPEC v0.2.4.1-friends (single source of truth)
 
 Offline-first, privacy-first expense tracker for India. Kotlin + Jetpack Compose.
 **Absolute rules:** no analytics/ads/tracking SDKs; no Firebase; offline by default; Android backup disabled in manifest. The safe flavor has no SMS or Internet permission. In fullSms, online AI, operational telemetry, rules, and automatic update checks require explicit opt-in. User-initiated update checks, model downloads, exports, and backups are explicit actions. Raw SMS is never sent. Complete transaction rows, including notes, are sent only through the explicitly enabled online AI path.
@@ -7,7 +7,7 @@ Offline-first, privacy-first expense tracker for India. Kotlin + Jetpack Compose
 - Kotlin 2.x, Jetpack Compose (BOM 2024.x), Material 3, minSdk 26, target/compileSdk 34, arm64-first
 - Gradle Kotlin DSL. Package: `com.insightsforgelabs.kharchai`
 - Deps: Compose BOM, material3, navigation-compose, lifecycle-viewmodel-compose, Room (+KSP), SQLCipher for Android (net.zetetic:sqlcipher-android), kotlinx-coroutines, DataStore preferences. Nothing else.
-- versionName "0.2.4-friends", versionCode 28; database version 5 with transaction direction stored on each expense
+- versionName "0.2.4.1-friends", versionCode 29; database version 5 with transaction direction stored on each expense
 
 ## Module boundaries (files owned per agent — no overlap)
 
