@@ -51,10 +51,10 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
       - name: apksigner verify playProtectSafe
-        run: "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk
+        run: "$BUILD_TOOLS_DIR/apksigner verify --verbose --print-certs app/build/outputs/apk/playProtectSafe/release/app-playProtectSafe-release.apk"
 
       - name: apksigner verify fullSms
-        run: "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs app/build/outputs/apk/fullSms/release/app-fullSms-release.apk
+        run: "$BUILD_TOOLS_DIR/apksigner verify --verbose --print-certs app/build/outputs/apk/fullSms/release/app-fullSms-release.apk"
 
       - name: Run unit tests (both flavors)
         run: gradle testPlayProtectSafeDebugUnitTest testFullSmsDebugUnitTest --no-daemon
