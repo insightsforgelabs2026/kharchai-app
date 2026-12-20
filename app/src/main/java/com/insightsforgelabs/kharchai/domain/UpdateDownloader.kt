@@ -13,7 +13,6 @@ import androidx.core.app.NotificationCompat
 object UpdateDownloader {
     private const val CHANNEL_ID = "kharchai_updates"
     private const val INSTALL_NOTIFICATION_ID = 4202
-    private const val APK_NAME = "kharchai-update.apk"
     private const val PREFS_NAME = "kharchai_update_download"
     private const val KEY_DOWNLOAD_ID = "download_id"
     private const val KEY_VERSION_NAME = "version_name"
@@ -24,7 +23,10 @@ object UpdateDownloader {
             .setTitle("KharchAI $versionName")
             .setDescription("Downloading update in background…")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, APK_NAME)
+            .setDestinationInExternalPublicDir(
+                Environment.DIRECTORY_DOWNLOADS,
+                "KharchAI-$versionName.apk"
+            )
             .setMimeType("application/vnd.android.package-archive")
         val downloadId = dm.enqueue(request)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
