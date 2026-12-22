@@ -31,9 +31,10 @@ Files:
 - `MainActivity.kt` — single activity, Compose content, NavHost.
 - `ui/theme/` — Theme.kt: emerald/gold brand colors (primary #0B5D3B, secondary #C9A227, background #FAF7F0), Material 3, light default + dark scheme.
 - `ui/onboarding/OnboardingScreen.kt` + `ActivationScreen.kt` — welcome, create profile (name, optional PIN), activation code entry calling `domain/ActivationManager`.
-- `ui/home/HomeScreen.kt` — month total, category breakdown list, unusual alerts, forecast card, FAB to add.
-- `ui/add/AddExpenseScreen.kt` — amount keypad, category chips, note, save via `data/repo/ExpenseRepository`.
-- `ui/drafts/DraftsScreen.kt` — list of isDraft expenses (from SMS/notification), confirm/edit/discard.
+- `ui/home/HomeScreen.kt` — large monthly balance (all confirmed credits minus debits), credit/debit totals, concise category and upcoming-payment briefing points with supporting-row links, FAB to add.
+- `ui/add/AddExpenseScreen.kt` — amount keypad, category chips, note, save as a confirmed row via `data/repo/ExpenseRepository`; Room immediately updates Home, History, Insights, and AI context.
+- `ui/drafts/DraftsScreen.kt` — review any remaining or restored isDraft expenses; confirm/edit/discard.
+- `ui/history/HistoryScreen.kt` — complete transaction ledger with automatic Room updates, per-transaction category editing, payment/category filters, and category deep links from the Home briefing.
 - `ui/insights/InsightsScreen.kt` — subscriptions list, forecast, "Ask AI" entry → `ui/ai/AiScreen.kt` (stub: shows built-in summary + "Download Local AI model" placeholder card with copy from SPEC §AI).
 - `ui/settings/SettingsScreen.kt` — language picker (EN/HI/TA/TE), profile switcher, CSV export button, privacy info, version row, "Check for updates" calling `domain/UpdateChecker`.
 - `ui/nav/Nav.kt` — routes: onboarding, activation, home, add, drafts, insights, ai, settings.
@@ -43,7 +44,7 @@ Files:
 Files:
 - `ingest/sms/SmsReceiver.kt` — BroadcastReceiver for SMS_RECEIVED; extract sender+body → `ingest/parser/BankParser`.
 - `ingest/notify/UpiNotificationListener.kt` — NotificationListenerService; filter bank/UPI apps (package allowlist: com.google.android.apps.nbu.paisa.user, com.phonepe.app, net.one97.paytm, in.org.npci.upiapp, etc.) → BankParser.
-- `ingest/parser/BankParser.kt` — `fun parse(sender: String?, text: String): ParsedTxn?`; `ParsedTxn(amountPaise: Long, merchant: String, direction: DEBIT|CREDIT, bank: String)`. Template regexes for: HDFC, ICICI, SBI, Axis, Kotak, Yes Bank, PNB, Bank of Baroda, Canara, IDFC FIRST + GPay/PhonePe/Paytm/BHIM notification formats. Debit-only → creates draft ExpenseEntity (isDraft=true, source=sms|notification) via repository callback interface `ingest/IngestSink` (implemented by DATA agent's repository; define interface in INGEST, wire in MainActivity/ViewModel with TODO if needed).
+- `ingest/parser/BankParser.kt` — `fun parse(sender: String?, text: String): ParsedTxn?`; `ParsedTxn(amountPaise: Long, merchant: String, direction: DEBIT|CREDIT, bank: String)`. Template regexes for: HDFC, ICICI, SBI, Axis, Kotak, Yes Bank, PNB, Bank of Baroda, Canara, IDFC FIRST + GPay/PhonePe/Paytm/BHIM notification formats. Parsed transactions are categorized by deterministic rules and saved as confirmed ExpenseEntity records (isDraft=false, source=sms|notification) via repository callback interface `ingest/IngestSink` (implemented by DATA agent's repository; define interface in INGEST, wire in MainActivity/ViewModel with TODO if needed).
 - `ingest/permissions/PermissionFlows.kt` — helpers checking/requesting SMS + notification-listener access (settings intent for listener), all optional.
 - Unit-test-style doc comment block in BankParser.kt with ≥10 sample real-world SMS formats covered.
 
@@ -54,7 +55,7 @@ Built-in deterministic answers work offline in both flavors. fullSms can downloa
 - Everything must compile conceptually: imports complete, no pseudo-code, no "// rest here".
 - Comments minimal and meaningful. Package structure exactly as above.
 - Network calls are limited to the consented/documented AI, telemetry, rules, update, and model-download paths.
-- Confirmed financial aggregates exclude drafts and update continuously from Room. Amount entry uses integer minor units.
+- Confirmed financial aggregates exclude drafts and update continuously from Room. Amount entry uses integer minor units. Row-listing AI requests are answered locally with one dated line per transaction, preserving duplicate amounts and draft status in both online and offline modes.
 - Portable backups include every financial table, use passphrase-derived AES-GCM, and restore inside one transaction.
 
 ## Row-level financial briefing module

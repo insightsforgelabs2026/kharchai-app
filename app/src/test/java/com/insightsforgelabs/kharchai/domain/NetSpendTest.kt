@@ -107,6 +107,22 @@ class NetSpendTest {
     }
 
     @Test
+    fun `credits minus debits covers every confirmed row`() {
+        val rows = listOf(
+            expense(75000, "INCOME"),
+            expense(5000, "EXPENSE"),
+            expense(1250, "REFUND"),
+            expense(500, "TRANSFER").copy(direction = "CREDIT"),
+            expense(700, "TRANSFER"),
+            expense(90000, "INCOME").copy(isDraft = true)
+        )
+
+        assertEquals(76750L, NetSpend.creditsOnly(rows).sumOf { it.amountPaise })
+        assertEquals(5700L, NetSpend.debitsOnly(rows).sumOf { it.amountPaise })
+        assertEquals(71050L, NetSpend.computeBalance(rows))
+    }
+
+    @Test
     fun `account-wise runway filters by accountId then computes`() {
         val account1Expenses = listOf(
             ExpenseEntity(amountPaise = 100_000_00, category = "Income", note = "salary", source = "sms", occurredAt = 0, profileId = 1, txnType = "INCOME", accountId = 1),

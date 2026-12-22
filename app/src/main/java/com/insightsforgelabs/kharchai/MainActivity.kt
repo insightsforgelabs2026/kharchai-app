@@ -35,10 +35,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.insightsforgelabs.kharchai.data.db.KharchaiDatabase
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
 import com.insightsforgelabs.kharchai.data.i18n.EnStrings
@@ -49,6 +51,8 @@ import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
 import com.insightsforgelabs.kharchai.data.repo.Summary
 import com.insightsforgelabs.kharchai.domain.ActivationManager
 import com.insightsforgelabs.kharchai.domain.BackupManager
+import com.insightsforgelabs.kharchai.domain.BriefingPoint
+import com.insightsforgelabs.kharchai.domain.BriefingTarget
 import com.insightsforgelabs.kharchai.domain.LogReporter
 import com.insightsforgelabs.kharchai.domain.LanguageManager
 import com.insightsforgelabs.kharchai.domain.OnlineConsent
@@ -363,15 +367,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!BuildConfig.SMS_INGEST_ENABLED || !SyncBridge.hasPermission(this)) return
-        val prefs = getSharedPreferences("kharchai_sync", MODE_PRIVATE)
-        if (!prefs.getBoolean("sms_initial_sync_done", false) && !_syncing.value) {
-            LogReporter.log(
-                "info", "sync_auto_start",
-                "versionCode=${BuildConfig.VERSION_CODE} reason=permission_granted"
-            )
-            startSmsSync()
-        }
+        if (!BuildConfig.SMS_INGEST_ENABLED || !SyncBridge.hasPermission(this) || _syncing.value) return
+        LogReporter.log(
+            "info", "sync_auto_start",
+            "versionCode=${BuildConfig.VERSION_CODE} reason=resume"
+        )
+        startSmsSync(showProgress = false)
     }
 
     private fun requestSmsSync() {
@@ -421,13 +422,13 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun startSmsSync() {
+    private fun startSmsSync(showProgress: Boolean = true) {
         if (!BuildConfig.SMS_INGEST_ENABLED || _syncing.value) return
         if (!SyncBridge.hasPermission(this)) {
             LogReporter.log("error", "sync_failed", "start requested without SMS permission")
             return
         }
-        Toast.makeText(this, "Reading SMS history…", Toast.LENGTH_SHORT).show()
+        if (showProgress) Toast.makeText(this, "Reading SMS history…", Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             _syncing.value = true
             try {
@@ -435,11 +436,13 @@ class MainActivity : ComponentActivity() {
                 if (n >= 0) {
                     getSharedPreferences("kharchai_sync", MODE_PRIVATE)
                         .edit().putBoolean("sms_initial_sync_done", true).apply()
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Sync complete — $n new transactions. Review Drafts, then Home and Insights.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    if (showProgress || n > 0) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Sync complete — $n new transactions.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 } else {
                     Toast.makeText(
                         this@MainActivity,
@@ -590,9 +593,10 @@ fun KharchAINavHost(
     val summary by summaryFlow.collectAsState()
     val drafts by draftsFlow.collectAsState()
     val expenses by expensesFlow.collectAsState()
+    val upcomingPayments by repository.observeUpcomingActive().collectAsState(initial = emptyList())
     var activationInvalid by remember { mutableStateOf(false) }
 
-    var briefing by remember { mutableStateOf<List<String>>(emptyList()) }
+    var briefing by remember { mutableStateOf<List<BriefingPoint>>(emptyList()) }
     var briefingProcessedLabel by remember { mutableStateOf("") }
     val syncAt by SyncStateStore.lastSyncAt(navController.context.applicationContext).collectAsState(initial = null)
     val syncCount by SyncStateStore.lastSyncCount(navController.context.applicationContext).collectAsState(initial = null)
@@ -606,27 +610,12 @@ fun KharchAINavHost(
         } else ""
     }
 
-    LaunchedEffect(summary, onlineEnabled) {
+    LaunchedEffect(summary, upcomingPayments) {
         scope.launch {
             val now = java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault())
                 .format(java.util.Date())
-            val local = repository.buildLocalBriefing()
-            briefing = local
+            briefing = repository.buildLocalBriefing()
             briefingProcessedLabel = "Processed $now · offline rules"
-            if (BuildConfig.SMS_INGEST_ENABLED && onlineEnabled) {
-                try {
-                    val ctx = repository.buildAiContextJson()
-                    val remote = com.insightsforgelabs.kharchai.data.remote.ApiClient()
-                        .briefing(LogReporter.deviceId(), BuildConfig.VERSION_NAME, ctx)
-                    if (remote != null && remote.isNotEmpty()) {
-                        briefing = remote
-                        briefingProcessedLabel = "Processed $now · Kimi AI"
-                        LogReporter.log("info", "briefing_remote", "points=${remote.size}")
-                    } else {
-                        LogReporter.log("warn", "briefing_local", "points=${local.size}")
-                    }
-                } catch (_: Exception) { }
-            }
         }
     }
 
@@ -709,6 +698,17 @@ fun KharchAINavHost(
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
                 onNavigateToAccounts = { navController.navigate(Screen.Accounts.route) },
                 onNavigateToPlanned = { navController.navigate(Screen.Planned.route) },
+                onOpenBriefing = { point ->
+                    when (point.target) {
+                        BriefingTarget.HISTORY -> {
+                            val route = point.category?.let {
+                                Screen.History.route + "?category=" + Uri.encode(it)
+                            } ?: Screen.History.route
+                            navController.navigate(route)
+                        }
+                        BriefingTarget.PLANNED -> navController.navigate(Screen.Planned.route)
+                    }
+                },
                 onSyncSmsHistory = onSyncSmsHistory,
                 onImportStatement = onImportStatement,
                 onPasteSms = {
@@ -788,12 +788,20 @@ fun KharchAINavHost(
                 }
             )
         }
-        composable(Screen.History.route) {
+        composable(
+            route = Screen.History.route + "?category={category}",
+            arguments = listOf(navArgument("category") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            })
+        ) { backStackEntry ->
             HistoryScreen(
                 strings = strings,
                 expenses = expenses,
                 onBack = { navController.popBackStack() },
-                onConfirmDraft = { id -> scope.launch { repository.confirmDraft(id) } }
+                onEditCategory = { id, category -> scope.launch { repository.updateCategory(id, category) } },
+                initialCategory = backStackEntry.arguments?.getString("category")
             )
         }
         composable(Screen.Insights.route) {
@@ -844,7 +852,9 @@ fun KharchAINavHost(
                 modelDownloadAvailable = BuildConfig.SMS_INGEST_ENABLED,
                 onBack = { navController.popBackStack() },
                 onAsk = { q ->
-                    if (BuildConfig.SMS_INGEST_ENABLED && onlineEnabled) {
+                    if (ExpenseRepository.isTransactionListQuery(q)) {
+                        repository.answerQuestion(q)
+                    } else if (BuildConfig.SMS_INGEST_ENABLED && onlineEnabled) {
                         val ctx = repository.buildAiContextJson()
                         val remote = com.insightsforgelabs.kharchai.data.remote.ApiClient()
                             .chat(LogReporter.deviceId(), BuildConfig.VERSION_NAME, q, ctx)

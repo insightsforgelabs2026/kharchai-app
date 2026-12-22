@@ -15,12 +15,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
@@ -48,15 +50,22 @@ fun HistoryScreen(
     strings: AppStrings,
     expenses: List<ExpenseEntity>,
     onBack: () -> Unit,
-    onConfirmDraft: (Long) -> Unit,
+    onEditCategory: (Long, String) -> Unit,
+    initialCategory: String? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedMode by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
     val paymentModes = listOf("UPI", "CREDIT_CARD", "DEBIT_CARD", "NEFT", "IMPS", "ATM", "NETBANKING", "UNKNOWN")
+    val categories = remember(expenses, initialCategory) {
+        (expenses.map { it.category } + listOfNotNull(initialCategory)).distinct().sorted()
+    }
 
-    val filtered = remember(selectedMode, expenses) {
-        if (selectedMode == null) expenses
-        else expenses.filter { it.paymentMode == selectedMode }
+    val filtered = remember(selectedMode, selectedCategory, expenses) {
+        expenses.filter {
+            (selectedMode == null || it.paymentMode == selectedMode) &&
+                (selectedCategory == null || it.category == selectedCategory)
+        }
     }
 
     Scaffold(
@@ -101,8 +110,30 @@ fun HistoryScreen(
                         }
                     }
                 }
+                if (initialCategory != null) {
+                    item {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = selectedCategory == null,
+                                onClick = { selectedCategory = null },
+                                label = { Text("All categories") }
+                            )
+                            categories.forEach { category ->
+                                FilterChip(
+                                    selected = selectedCategory == category,
+                                    onClick = { selectedCategory = category },
+                                    label = { Text(category) }
+                                )
+                            }
+                        }
+                    }
+                }
                 items(filtered, key = { it.id }) { expense ->
-                    HistoryCard(strings = strings, expense = expense, onConfirmDraft = { onConfirmDraft(expense.id) })
+                    HistoryCard(
+                        strings = strings,
+                        expense = expense,
+                        onEditCategory = { category -> onEditCategory(expense.id, category) }
+                    )
                 }
             }
         }
@@ -110,7 +141,8 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun HistoryCard(strings: AppStrings, expense: ExpenseEntity, onConfirmDraft: () -> Unit) {
+private fun HistoryCard(strings: AppStrings, expense: ExpenseEntity, onEditCategory: (String) -> Unit) {
+    var showCategoryEditor by remember(expense.id) { mutableStateOf(false) }
     val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
     val dateFormat = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
     val color = when (expense.txnType) {
@@ -129,12 +161,16 @@ private fun HistoryCard(strings: AppStrings, expense: ExpenseEntity, onConfirmDr
                     fontWeight = FontWeight.Bold,
                     color = color
                 )
-                if (expense.isDraft) {
-                    SuggestionChip(onClick = {}, label = { Text(strings.draftLabel) })
-                }
             }
             Spacer(modifier = Modifier.height(4.dp))
-            Text(text = expense.category, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = expense.category, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { showCategoryEditor = true }) { Text(strings.editCategory) }
+            }
             if (expense.note.isNotBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(text = expense.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -149,10 +185,34 @@ private fun HistoryCard(strings: AppStrings, expense: ExpenseEntity, onConfirmDr
                 }
             }
             Text(text = dateFormat.format(Date(expense.occurredAt)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (expense.isDraft) {
-                Spacer(modifier = Modifier.height(12.dp))
-                TextButton(onClick = onConfirmDraft) { Text(strings.confirm) }
-            }
         }
+    }
+
+    if (showCategoryEditor) {
+        var category by remember(expense.id) { mutableStateOf(expense.category) }
+        AlertDialog(
+            onDismissRequest = { showCategoryEditor = false },
+            title = { Text(strings.editCategory) },
+            text = {
+                OutlinedTextField(
+                    value = category,
+                    onValueChange = { category = it },
+                    label = { Text(strings.category) },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = category.isNotBlank(),
+                    onClick = {
+                        onEditCategory(category.trim())
+                        showCategoryEditor = false
+                    }
+                ) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCategoryEditor = false }) { Text(strings.cancel) }
+            }
+        )
     }
 }

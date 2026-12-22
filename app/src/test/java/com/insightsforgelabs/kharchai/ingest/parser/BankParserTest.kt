@@ -132,6 +132,7 @@ class BankParserTest {
         assertNotNull(txn)
         assertEquals(SignalType.NONE, txn!!.signalType)
         assertEquals(TxnType.EXPENSE, txn.txnType)
+        assertEquals("SBI Loan EMI", txn.merchant)
     }
 
     @Test

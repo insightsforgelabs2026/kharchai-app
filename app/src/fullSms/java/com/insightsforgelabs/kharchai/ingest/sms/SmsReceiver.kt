@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
+import com.insightsforgelabs.kharchai.domain.ReconcileWorker
 import com.insightsforgelabs.kharchai.ingest.IngestBus
 import com.insightsforgelabs.kharchai.ingest.parser.BankParser
 
@@ -11,7 +12,11 @@ class SmsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-        val sink = IngestBus.sink ?: return
+        val sink = IngestBus.sink
+        if (sink == null) {
+            ReconcileWorker.enqueueNow(context)
+            return
+        }
 
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
         for (sms in messages) {

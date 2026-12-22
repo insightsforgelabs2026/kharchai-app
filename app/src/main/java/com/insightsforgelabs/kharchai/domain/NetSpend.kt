@@ -13,6 +13,9 @@ object NetSpend {
 
     private fun isRefund(e: ExpenseEntity): Boolean = e.txnType.uppercase() == "REFUND"
 
+    private fun isCredit(e: ExpenseEntity): Boolean =
+        e.direction.equals("CREDIT", ignoreCase = true) || isIncome(e) || isRefund(e)
+
     fun computeNetSpend(expenses: List<ExpenseEntity>): Long {
         return expenses.filter { isConfirmed(it) }.sumOf { e ->
             when {
@@ -35,19 +38,16 @@ object NetSpend {
         return expenses.filter { isConfirmed(it) && isRefund(it) }
     }
 
-    fun computeRunway(expenses: List<ExpenseEntity>): Long {
-        var inflow = 0L
-        var outflow = 0L
-        for (e in expenses.filter { isConfirmed(it) }) {
-            when {
-                isIncome(e) -> inflow += e.amountPaise
-                isRefund(e) -> inflow += e.amountPaise
-                isTransfer(e) && e.direction == "CREDIT" -> inflow += e.amountPaise
-                else -> outflow += e.amountPaise
-            }
-        }
-        return inflow - outflow
-    }
+    fun creditsOnly(expenses: List<ExpenseEntity>): List<ExpenseEntity> =
+        expenses.filter { isConfirmed(it) && isCredit(it) }
+
+    fun debitsOnly(expenses: List<ExpenseEntity>): List<ExpenseEntity> =
+        expenses.filter { isConfirmed(it) && !isCredit(it) }
+
+    fun computeBalance(expenses: List<ExpenseEntity>): Long =
+        creditsOnly(expenses).sumOf { it.amountPaise } - debitsOnly(expenses).sumOf { it.amountPaise }
+
+    fun computeRunway(expenses: List<ExpenseEntity>): Long = computeBalance(expenses)
 
     fun transfersOnly(expenses: List<ExpenseEntity>): List<ExpenseEntity> {
         return expenses.filter { isConfirmed(it) && isTransfer(it) }

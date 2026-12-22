@@ -11,6 +11,7 @@ import androidx.work.WorkerParameters
 import com.insightsforgelabs.kharchai.data.db.KharchaiDatabase
 import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
 import com.insightsforgelabs.kharchai.ingest.IngestBus
+import com.insightsforgelabs.kharchai.ingest.SyncBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +27,7 @@ class ReconcileWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 db.balanceSnapshotDao(), applicationContext,
                 CoroutineScope(SupervisorJob() + Dispatchers.IO)
             )
+            SyncBridge.syncHistory(applicationContext, repository) { }
             repository.runReconciliation()
             LogReporter.log("info", "reconcile_tick", "completed")
             Result.success()
@@ -46,6 +48,10 @@ class ReconcileWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 ExistingPeriodicWorkPolicy.KEEP,
                 request
             )
+            enqueueNow(context)
+        }
+
+        fun enqueueNow(context: Context) {
             WorkManager.getInstance(context).enqueueUniqueWork(
                 INITIAL_WORK_NAME,
                 ExistingWorkPolicy.REPLACE,

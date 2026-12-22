@@ -20,6 +20,8 @@ import com.insightsforgelabs.kharchai.data.model.UpcomingState
 import com.insightsforgelabs.kharchai.domain.AccountClassifier
 import com.insightsforgelabs.kharchai.domain.FailedPayTracker
 import com.insightsforgelabs.kharchai.domain.LogReporter
+import com.insightsforgelabs.kharchai.domain.LocalBriefing
+import com.insightsforgelabs.kharchai.domain.BriefingPoint
 import com.insightsforgelabs.kharchai.domain.MerchantNormalizer
 import com.insightsforgelabs.kharchai.domain.MoneyAmount
 import com.insightsforgelabs.kharchai.domain.CsvCodec
@@ -29,6 +31,7 @@ import com.insightsforgelabs.kharchai.domain.RuleMatcher
 import com.insightsforgelabs.kharchai.domain.SalaryProfiler
 import com.insightsforgelabs.kharchai.domain.SyncStateStore
 import com.insightsforgelabs.kharchai.domain.TaskRunner
+import com.insightsforgelabs.kharchai.domain.TransactionListAnswer
 import com.insightsforgelabs.kharchai.domain.UpcomingLifecycle
 import com.insightsforgelabs.kharchai.ingest.parser.BankParser
 import com.insightsforgelabs.kharchai.ingest.parser.CreditCategory
@@ -63,6 +66,32 @@ class ExpenseRepository(
     private val ingestScope: CoroutineScope
 ) : IngestSink {
 
+    companion object {
+        internal fun isTransactionListQuery(query: String): Boolean = TransactionListAnswer.isRequested(query)
+
+        internal fun expenseFromParsedTxn(
+            txn: ParsedTxn,
+            note: String,
+            category: String,
+            txnType: TxnType,
+            occurredAt: Long,
+            accountId: Long?
+        ): ExpenseEntity = ExpenseEntity(
+            amountPaise = txn.amountPaise,
+            category = category,
+            note = note,
+            source = txn.source,
+            occurredAt = occurredAt,
+            profileId = 1,
+            isDraft = false,
+            smsHash = txn.smsHash,
+            txnType = txnType.name,
+            paymentMode = txn.paymentMode.name,
+            direction = txn.direction.name,
+            accountId = accountId
+        )
+    }
+
     suspend fun addExpense(expense: ExpenseEntity): Long {
         return expenseDao.insert(expense)
     }
@@ -77,6 +106,10 @@ class ExpenseRepository(
 
     suspend fun deleteExpense(expense: ExpenseEntity) {
         expenseDao.delete(expense)
+    }
+
+    suspend fun updateCategory(id: Long, category: String) {
+        expenseDao.updateCategory(id, category)
     }
 
     fun observeByProfile(profileId: Long): Flow<List<ExpenseEntity>> {
@@ -207,9 +240,11 @@ class ExpenseRepository(
             incomeThisMonthPaise = incomeThisMonthPaise,
             refundThisMonthPaise = refundThisMonthPaise,
             transferThisMonthPaise = transferThisMonthPaise,
-            runwayThisMonthPaise = NetSpend.computeRunway(thisMonthAll),
+            runwayThisMonthPaise = NetSpend.computeBalance(thisMonthAll),
             grossSpendThisMonthPaise = thisMonthSpend.sumOf { it.amountPaise },
-            transferInThisMonthPaise = transferInThisMonthPaise
+            transferInThisMonthPaise = transferInThisMonthPaise,
+            creditThisMonthPaise = NetSpend.creditsOnly(thisMonthAll).sumOf { it.amountPaise },
+            debitThisMonthPaise = NetSpend.debitsOnly(thisMonthAll).sumOf { it.amountPaise }
         )
     }
 
@@ -282,21 +317,15 @@ class ExpenseRepository(
                 txnType = TxnType.TRANSFER
             }
 
-            val draft = ExpenseEntity(
-                amountPaise = txn.amountPaise,
-                category = category,
+            val expense = expenseFromParsedTxn(
+                txn = txn,
                 note = note,
-                source = txn.source,
+                category = category,
+                txnType = txnType,
                 occurredAt = txn.occurredAt ?: System.currentTimeMillis(),
-                profileId = 1,
-                isDraft = true,
-                smsHash = txn.smsHash,
-                txnType = txnType.name,
-                paymentMode = txn.paymentMode.name,
-                direction = txn.direction.name,
                 accountId = accountId
             )
-            expenseDao.insert(draft)
+            expenseDao.insert(expense)
             accountId?.let { accountDao.touch(it) }
 
             // Run lifecycle checks on existing upcoming payments
@@ -541,53 +570,11 @@ class ExpenseRepository(
         ))
     }
 
-    suspend fun buildLocalBriefing(): List<String> = withContext(Dispatchers.IO) {
-        val all = expenseDao.exportAll()
-        val draftCount = all.count { it.isDraft }
-        val summary = computeSummary(all)
-        val upcoming = upcomingPaymentDao.getActive()
-        val failed = failedPaymentEventDao.getOpen()
-        val fmt = { paise: Long -> "₹" + java.text.NumberFormat.getInstance(java.util.Locale("en", "IN"))
-            .format(paise / 100.0) }
-        val points = mutableListOf<String>()
-
-        summary.byCategory.entries.sortedByDescending { it.value }.take(2).forEach { (cat, amt) ->
-            points.add("Your biggest spend is $cat at ${fmt(amt)} this month.")
-        }
-        summary.suggestions.take(2).forEach { s ->
-            points.add(s.title + ". " + s.description)
-        }
-
-        // Forward-looking points
-        val upcoming7d = upcoming.filter {
-            it.expectedDate <= System.currentTimeMillis() + 7L * 24 * 60 * 60 * 1000
-        }.sumOf { it.amountPaise }
-        if (upcoming7d > 0) {
-            val runwayAfter = summary.runwayThisMonthPaise - upcoming7d
-            points.add("${fmt(upcoming7d)} goes out in the next 7 days; runway after that is ${fmt(runwayAfter)}.")
-        }
-
-        failed.firstOrNull()?.let {
-            points.add("${it.merchant} ${fmt(it.amountPaise)} auto-debit failed — watch for a retry.")
-        }
-
-        if (summary.forecastNextMonthPaise > 0) {
-            points.add("On current pace you'll spend about ${fmt(summary.forecastNextMonthPaise)} next month.")
-        }
-        if (summary.incomeThisMonthPaise > 0) {
-            points.add("After all outflows you have ${fmt(summary.runwayThisMonthPaise)} runway left this month.")
-        }
-        if (summary.transferThisMonthPaise > 0) {
-            points.add("${fmt(summary.transferThisMonthPaise)} in transfers excluded so your real spend is accurate.")
-        }
-        if (draftCount > 0) {
-            points.add("You have $draftCount expenses waiting for confirmation — review them in Drafts.")
-        }
-        if (summary.totalThisMonthPaise == 0L) {
-            points.clear()
-            points.add(if (com.insightsforgelabs.kharchai.BuildConfig.SMS_INGEST_ENABLED) "No expenses yet — add one or sync your SMS history to get your briefing." else "No expenses yet — add one, paste a bank SMS, or import a statement to get your briefing.")
-        }
-        points.take(5)
+    suspend fun buildLocalBriefing(): List<BriefingPoint> = withContext(Dispatchers.IO) {
+        LocalBriefing.build(
+            expenses = expenseDao.exportAll(),
+            upcoming = upcomingPaymentDao.getActive()
+        )
     }
 
     suspend fun syncServerRules(versionFile: java.io.File): Int = withContext(Dispatchers.IO) {
@@ -749,6 +736,7 @@ class ExpenseRepository(
     suspend fun answerQuestion(rawQuery: String): String = withContext(Dispatchers.Default) {
         val q = rawQuery.lowercase().trim()
         val all = expenseDao.observeByProfile(1L).first()
+        TransactionListAnswer.formatIfRequested(rawQuery, all)?.let { return@withContext it }
         val expenses = NetSpend.filterForSpend(all)
         val now = Calendar.getInstance()
 
@@ -825,7 +813,9 @@ data class Summary(
     val transferThisMonthPaise: Long = 0,
     val runwayThisMonthPaise: Long = 0,
     val grossSpendThisMonthPaise: Long = 0,
-    val transferInThisMonthPaise: Long = 0
+    val transferInThisMonthPaise: Long = 0,
+    val creditThisMonthPaise: Long = 0,
+    val debitThisMonthPaise: Long = 0
 )
 
 data class RecurringItem(

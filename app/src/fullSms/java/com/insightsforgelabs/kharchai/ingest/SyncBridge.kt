@@ -7,8 +7,12 @@ import com.insightsforgelabs.kharchai.data.repo.ExpenseRepository
 import com.insightsforgelabs.kharchai.domain.LogReporter
 import com.insightsforgelabs.kharchai.ingest.permissions.PermissionFlows
 import com.insightsforgelabs.kharchai.ingest.sms.SmsHistorySync
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 object SyncBridge {
+    private val syncMutex = Mutex()
+
     fun hasPermission(context: Context): Boolean = PermissionFlows.hasSmsPermission(context)
 
     fun requiredPermissions(): Array<String> = PermissionFlows.smsPermissionsArray()
@@ -30,7 +34,9 @@ object SyncBridge {
             }
             val db = KharchaiDatabase.getInstance(context)
             val sync = SmsHistorySync(context, db.expenseDao(), repository)
-            val report = sync.syncLastMonths(onProgress = onProgress)
+            val report = syncMutex.withLock {
+                sync.syncLastMonths(onProgress = onProgress)
+            }
             LogReporter.log(
                 "info", "sync_completed",
                 "new=${report.imported} scanned=${report.scanned} skipped=${report.skipped} failed=${report.failed}"

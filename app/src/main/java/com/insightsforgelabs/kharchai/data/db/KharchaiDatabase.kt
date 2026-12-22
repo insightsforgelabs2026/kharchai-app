@@ -27,7 +27,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         AccountEntity::class, UpcomingPaymentEntity::class,
         FailedPaymentEventEntity::class, BalanceSnapshotEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class KharchaiDatabase : RoomDatabase() {
@@ -169,6 +169,12 @@ abstract class KharchaiDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("UPDATE expenses SET isDraft = 0 WHERE isDraft = 1")
+            }
+        }
+
         fun getInstance(context: Context): KharchaiDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: buildDatabase(context).also { INSTANCE = it }
@@ -185,7 +191,7 @@ abstract class KharchaiDatabase : RoomDatabase() {
                 "kharchai.db"
             )
                 .openHelperFactory(factory)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
         }
     }

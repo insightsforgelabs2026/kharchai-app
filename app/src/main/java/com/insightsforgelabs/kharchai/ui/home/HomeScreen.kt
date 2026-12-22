@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -40,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import com.insightsforgelabs.kharchai.BuildConfig
 import com.insightsforgelabs.kharchai.data.i18n.AppStrings
 import com.insightsforgelabs.kharchai.data.repo.Summary
+import com.insightsforgelabs.kharchai.domain.BriefingPoint
+import com.insightsforgelabs.kharchai.domain.BriefingTarget
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -48,7 +51,7 @@ import java.util.Locale
 fun HomeScreen(
     strings: AppStrings,
     summary: Summary?,
-    briefingPoints: List<String>,
+    briefingPoints: List<BriefingPoint>,
     monthLabel: String,
     processedLabel: String,
     syncLabel: String,
@@ -61,6 +64,7 @@ fun HomeScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToAccounts: () -> Unit,
     onNavigateToPlanned: () -> Unit,
+    onOpenBriefing: (BriefingPoint) -> Unit,
     onSyncSmsHistory: () -> Unit,
     onImportStatement: () -> Unit,
     onPasteSms: () -> Unit,
@@ -92,9 +96,8 @@ fun HomeScreen(
                 MonthTotalCard(
                     strings = strings,
                     label = monthLabel,
-                    totalPaise = summary?.totalThisMonthPaise ?: 0L,
-                    incomePaise = summary?.incomeThisMonthPaise ?: 0L,
-                    runwayPaise = summary?.runwayThisMonthPaise ?: 0L
+                    creditPaise = summary?.creditThisMonthPaise ?: 0L,
+                    debitPaise = summary?.debitThisMonthPaise ?: 0L
                 )
             }
 
@@ -106,31 +109,37 @@ fun HomeScreen(
                 }
             }
 
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(modifier = Modifier.padding(20.dp)) {
-                        Text(
-                            text = strings.briefingTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        briefingPoints.forEach { point ->
+            if (briefingPoints.isNotEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(20.dp)) {
                             Text(
-                                text = "• $point",
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.padding(vertical = 4.dp)
+                                text = strings.briefingTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            briefingPoints.forEach { point ->
+                                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                    Text(text = "• ${point.text}", style = MaterialTheme.typography.bodyLarge)
+                                    TextButton(onClick = { onOpenBriefing(point) }) {
+                                        Text(
+                                            if (point.target == BriefingTarget.PLANNED) strings.viewPlanned
+                                            else strings.viewTransactions
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = processedLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = processedLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
@@ -229,7 +238,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun MonthTotalCard(strings: AppStrings, label: String, totalPaise: Long, incomePaise: Long, runwayPaise: Long) {
+private fun MonthTotalCard(strings: AppStrings, label: String, creditPaise: Long, debitPaise: Long) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
@@ -237,22 +246,23 @@ private fun MonthTotalCard(strings: AppStrings, label: String, totalPaise: Long,
         Column(modifier = Modifier.padding(16.dp)) {
             Text(text = label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
             Spacer(modifier = Modifier.height(4.dp))
+            Text(text = strings.balanceLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
             Text(
-                text = formatRupees(totalPaise),
-                style = MaterialTheme.typography.headlineLarge,
+                text = formatRupees(creditPaise - debitPaise),
+                style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
-            if (incomePaise > 0) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
-                    text = "${strings.incomeThisMonth}: ${formatRupees(incomePaise)}",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "${strings.creditsLabel}: ${formatRupees(creditPaise)}",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 Text(
-                    text = "${strings.runwayLeft}: ${formatRupees(runwayPaise)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
+                    text = "${strings.debitsLabel}: ${formatRupees(debitPaise)}",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }

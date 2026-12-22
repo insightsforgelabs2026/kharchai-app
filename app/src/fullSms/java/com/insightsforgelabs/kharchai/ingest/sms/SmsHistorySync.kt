@@ -35,7 +35,7 @@ class SmsHistorySync(
 
     /**
      * Scans the phone's SMS inbox for bank/UPI transaction messages from the last [months]
-     * and inserts them as categorized draft expenses, in batches.
+     * and inserts them as categorized, confirmed expenses in batches.
      *
      * Recovery contract: a malformed message or a failed parse never aborts the batch —
      * it is counted in [SyncReport.failed] and processing continues.
@@ -141,18 +141,12 @@ class SmsHistorySync(
                     }
 
                     batch.add(
-                        ExpenseEntity(
-                            amountPaise = parsed.amountPaise,
-                            category = category,
+                        ExpenseRepository.expenseFromParsedTxn(
+                            txn = parsed.copy(smsHash = hash, source = "sms"),
                             note = note,
-                            source = "sms",
+                            category = category,
+                            txnType = txnType,
                             occurredAt = date,
-                            profileId = 1L,
-                            isDraft = true,
-                            smsHash = hash,
-                            txnType = txnType.name,
-                            paymentMode = parsed.paymentMode.name,
-                            direction = parsed.direction.name,
                             accountId = accountId
                         )
                     )

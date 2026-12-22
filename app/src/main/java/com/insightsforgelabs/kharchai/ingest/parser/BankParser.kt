@@ -240,7 +240,7 @@ object BankParser {
                 val amtStr = m.group(1)?.replace(",", "") ?: continue
                 val amountPaise = rupeesToPaise(amtStr) ?: continue
                 val rawMerchant = m.group(2)
-                val merchant = cleanMerchant(rawMerchant)
+                val merchant = resolveMerchant(rawMerchant, text)
                 val txnType = resolveTxnType(rule.direction, text)
                 val paymentMode = detectPaymentMode(text)
                 val balance = extractBalance(text)
@@ -278,7 +278,7 @@ object BankParser {
                 val creditCat = if (direction == Direction.CREDIT) classifyCredit(text) else null
                 return ParsedTxn(
                     amountPaise = amountPaise,
-                    merchant = cleanMerchant(rawMerchant),
+                    merchant = resolveMerchant(rawMerchant, text),
                     direction = direction,
                     bank = sender ?: "Unknown",
                     accountHint = extractAccountHint(text),
@@ -415,6 +415,13 @@ object BankParser {
         val normalized = "${sender.orEmpty().uppercase()}|${body.trim().replace(Regex("\\s+"), " ")}"
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         return digest.digest(normalized.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun resolveMerchant(raw: String?, text: String): String {
+        val merchant = cleanMerchant(raw)
+        if (merchant != "Unknown") return merchant
+        val loan = Pattern.compile("(?i)\\b([A-Za-z]+\\s+loan(?:\\s+emi)?|emi)\\b").matcher(text)
+        return if (loan.find()) cleanMerchant(loan.group(1)) else merchant
     }
 
     fun cleanMerchant(raw: String?): String {
